@@ -168,11 +168,12 @@ function panels() {
       line('Total sales', money(s.sales)) + line('Cost of goods sold', money(s.cogs)) +
       line('Net profit from sales', money(s.profit), 'key ' + sign(s.profit)) + line('Profit margin', s.margin.toFixed(1) + '%') +
       (s.estimated ? `<p>Cost is estimated for ${s.estimated} sale(s).</p>` : '')) +
+    (window.me?.role !== 'admin' ? '' :
     panel('purchases', 'Purchases', period,
       line('Total purchases', money(s.purchases), 'key') + line('Cash flow (sales − purchases)', money(s.cash), sign(s.cash))) +
     panel('stock', 'Stock', 'today',
       line('Value of remaining stock', money(s.stock), 'key') + line('Expired and expiring (3 months)', money(s.expiring), s.expiring ? 'minus' : '') +
-      line('Low stock medicines', s.low)) +
+      line('Low stock medicines', s.low))) +
     panel('top', 'Top sellers', period, s.top.length
       ? '<ol>' + s.top.map(m => `<li><span>${esc(m.name)}<i>${m.qty} sold · profit ${money(m.profit)}</i></span><b>${money(m.sales)}</b></li>`).join('') + '</ol>'
       : '<p>No sales in this period.</p>') +
@@ -308,7 +309,7 @@ function rows() {
   }
   if (tab === 'History') return head(['Date and time', 'Medicine', 'Change']) + db.log.filter(l => match(l) && recent(new Date(l.at).toLocaleDateString('en-CA'))).reverse()
     .map(l => `<tr><td>${new Date(l.at).toLocaleString()}</td><td>${esc(l.name)}${l.by ? ` <span class="tag">${esc(l.by)}</span>` : ''}</td><td>${esc(l.text).replace(/(^|\s)([+-]\d+)/g, (m, gap, n) => gap + mark(+n))}</td></tr>`).join('');
-  const list = db.trades.filter(t => tab === 'Reports' ? (!from || t.date >= from) && (!to || t.date <= to) : t.kind === tab.toLowerCase() && match(t) && recent(t.date)).reverse();
+  const list = db.trades.filter(t => tab === 'Reports' ? (window.me?.role === 'admin' || t.kind !== 'buy') && (!from || t.date >= from) && (!to || t.date <= to) : t.kind === tab.toLowerCase() && match(t) && recent(t.date)).reverse();
   return head(['Date', 'Type', 'Medicine', 'Supplier / Customer', 'Sold by', 'Qty', 'Price', 'Total', '']) + list.map(t =>
     `<tr><td>${esc(t.date)}</td><td class="${t.kind === 'buy' ? 'plus' : 'minus'}">${t.kind}</td><td>${esc(t.name)}</td><td>${esc(t.party)}</td><td>${esc(t.seller)}</td><td>${mark(t.kind === 'buy' ? t.qty : -t.qty)}</td><td>${money(t.price)}</td><td>${money(t.total)}</td>
     <td><details class="menu"><summary aria-label="Actions">☰</summary><div class="drop">
