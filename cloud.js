@@ -169,7 +169,6 @@ function clearHistory() {
     notify(`${me.username} cleared the history`);
   });
 }
-
 setInterval(async () => {
   if (!$('#gate').hidden || $('dialog').open || document.querySelector('.menu[open]')) return;
   const was = version;
