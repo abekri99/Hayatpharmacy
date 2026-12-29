@@ -10,14 +10,15 @@ const since = p => p === 'today' ? today() : p === 'all' ? '' : new Date(Date.no
 function recent(d) { return d >= since(period.toLowerCase()); }
 
 function summary(wb, p) {
-  const s = wb.addWorksheet('Summary'), list = db.trades.filter(t => t.date >= since(p));
+  const s = wb.addWorksheet('Summary'), list = db.trades.filter(t => t.date >= since(p) && (me.role === 'admin' || t.kind !== 'buy'));
   const sum = k => list.filter(t => t.kind === k).reduce((n, t) => n + t.total, 0);
   const soon = new Date(Date.now() + 90 * DAY).toISOString().slice(0, 7);
+  const hidden = me.role === 'admin' ? [] : ['Stock value', 'Purchases', 'Sales minus purchases'];
   s.addRows([['Period', p], ['Stock value', db.items.reduce((n, i) => n + total(i) * (i.price || 0), 0)],
     ['Sales', sum('sell')], ['Purchases', sum('buy')], ['Sales minus purchases', sum('sell') - sum('buy')], [],
     ['Alerts'], ...db.items.filter(i => total(i) <= i.low).map(i => ['Low stock', i.name, total(i)]),
     ...db.items.filter(i => i.exp && i.exp <= soon).map(i => ['Expired or expiring', i.name, i.exp]), [],
-    ['Date', 'Type', 'Medicine', 'Qty', 'Price', 'Total', 'By'], ...list.map(t => [t.date, t.kind, t.name, t.qty, t.price, t.total, t.by])]);
+    ['Date', 'Type', 'Medicine', 'Qty', 'Price', 'Total', 'By'], ...list.map(t => [t.date, t.kind, t.name, t.qty, t.price, t.total, t.by])].filter(r => !hidden.includes(r[0])));
   [22, 36, 30, 8, 10, 12, 12].forEach((w, k) => s.getColumn(k + 1).width = w);
 }
 
