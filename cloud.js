@@ -118,8 +118,8 @@ $('#burger').onclick = () => {
   const s = $('#side'), admin = me.role === 'admin';
   const item = (icon, label, fn, cls = '') => btn(`<i aria-hidden="true">${icon}</i>${label}`, fn, 'item ' + cls);
   s.innerHTML = `<div class="who"><button type="button" class="x" aria-label="Close menu">✕</button><div class="avatar">${esc(me.username[0].toUpperCase())}</div><b>${esc(me.username)}</b><span>${admin ? 'Admin' : 'Seller'}</span></div><div class="items">` +
-    item('👤', 'My account', 'account()') + (admin ? item('📝', 'Changes', 'changes()') + item('👥', 'New sellers and staff', 'staff()') +
-    item('♻️', 'Restore backup', "$('#restore').click()") + item('🧹', 'Clear history', 'clearHistory()', 'danger') : '') + item('🚪', 'Sign out', 'location.reload()', 'out') + '</div>';
+    item('👤', 'My account', 'account()') + item('📊', 'Export to Excel', "$('#excel').click()") + item('💾', 'Back up', "$('#backup').click()") + (admin ? item('📝', 'Changes', 'changes()') + item('👥', 'New sellers and staff', 'staff()') +
+    item('♻️', 'Restore backup', "$('#restore').click()") + item('🧹', 'Clear history', 'clearHistory()', 'danger') : '') + '</div>';
   s.hidden = false;
 };
 $('#side').onclick = e => { if (e.target.closest('button')) $('#side').hidden = true; };
