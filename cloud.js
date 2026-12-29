@@ -14,7 +14,7 @@ function summary(wb, p) {
   const sum = k => list.filter(t => t.kind === k).reduce((n, t) => n + t.total, 0);
   const soon = new Date(Date.now() + 90 * DAY).toISOString().slice(0, 7);
   const hidden = me.role === 'admin' ? [] : ['Stock value', 'Purchases', 'Sales minus purchases'];
-  s.addRows([['Period', p], ['Stock value', db.items.reduce((n, i) => n + total(i) * (i.price || 0), 0)],
+  s.addRows([['Period', p], ['Stock value', db.items.reduce((n, i) => n + value(i), 0)],
     ['Sales', sum('sell')], ['Purchases', sum('buy')], ['Sales minus purchases', sum('sell') - sum('buy')], [],
     ['Alerts'], ...db.items.filter(i => total(i) <= i.low).map(i => ['Low stock', i.name, total(i)]),
     ...db.items.filter(i => i.exp && i.exp <= soon).map(i => ['Expired or expiring', i.name, i.exp]), [],
@@ -69,10 +69,21 @@ function reverse(c) {
     const cur = db.items.find(x => x.id === b.id);
     if (!a) { if (!cur) db.items.push(b); return; }
     need(cur, 'Medicine was deleted. Deny the deletion first.');
-    const q = total(b) - total(a);
+    const q = total(b) - total(a), before = batches(b), after = batches(a);
     need(total(cur) + q >= 0, 'Cannot reverse: that stock was already sold');
+    cur.batches = batches(cur);
+    // Undo the change batch by batch
+    [...new Set([...before, ...after].map(x => x.exp))].forEach(exp => {
+      const was = before.find(x => x.exp === exp), is = after.find(x => x.exp === exp), diff = (was?.qty || 0) - (is?.qty || 0);
+      let c = cur.batches.find(x => x.exp === exp);
+      if (!c) cur.batches.push(c = { exp, qty: 0, price: (was || is).price });
+      need(c.qty + diff >= 0, 'Cannot reverse: that batch was already sold');
+      c.qty += diff;
+      if (was && is && was.price !== is.price) c.price = was.price;
+    });
     if (q) cur.parts.push(q); else if (total(cur) === total(a)) cur.parts = b.parts;
-    ['name', 'unit', 'exp', 'price', 'low', 'note'].forEach(k => { if (b[k] !== a[k]) cur[k] = b[k]; });
+    sync(cur);
+    ['name', 'unit', 'low', 'note'].forEach(k => { if (b[k] !== a[k]) cur[k] = b[k]; });
   });
   c.trades.forEach(([b]) => { if (b) db.trades = [...db.trades.filter(t => t.id !== b.id), b].sort((x, y) => x.id - y.id); });
 }
@@ -169,6 +180,7 @@ function clearHistory() {
     notify(`${me.username} cleared the history`);
   });
 }
+
 setInterval(async () => {
   if (!$('#gate').hidden || $('dialog').open || document.querySelector('.menu[open]')) return;
   const was = version;
