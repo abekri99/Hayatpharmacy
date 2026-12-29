@@ -103,7 +103,8 @@ const actions = {
   saveItem(d) {
     need(d.name?.trim(), 'Enter the medicine name');
     need(whole(d.low), 'Low limit cannot be negative');
-    const v = { name: d.name.trim(), unit: d.unit, low: +d.low, note: d.note };
+    const v = { name: d.name.trim(), unit: d.unit, low: +d.low, note: d.note, sell: +(d.sell || 0) };
+    need(v.sell >= 0, 'Selling price cannot be negative');
     if (!d.id) {
       need(whole(d.total), 'Quantity must be a whole number, 0 or more');
       need(+d.price >= 0, 'Price cannot be negative');
@@ -115,6 +116,7 @@ const actions = {
     }
     const i = find(d.id), old = total(i), oldPrice = i.price;
     i.batches = batches(i);
+    i.sell ||= 0;
     const changes = Object.keys(v).filter(k => String(i[k]) !== String(v[k])).map(k => `${k}: "${i[k]}" → "${v[k]}"`);
     // Apply only what was changed on the form, so a sale made meanwhile is kept
     const edits = [];
@@ -339,6 +341,7 @@ function editItem(id) {
     field('Medicine', 'name', i.name, 'text', 'required') + field('Unit', 'unit', i.unit) +
     (id ? batchFields(i) : field('Total quantity', 'total', 0, 'number', 'min="0" required') +
       field('Expiry month', 'exp', '', 'month') + field('Unit price', 'price', 0, 'number', 'min="0" step="any"')) +
+    field('Selling price', 'sell', i.sell || '', 'number', 'min="0" step="any"') +
     field('Low stock limit', 'low', i.low, 'number', 'min="0"') + field('Note', 'note', i.note),
     d => send({ ...d, type: 'saveItem', id }));
 }
@@ -384,7 +387,7 @@ function rows() {
     if (sort === 'updated') list.sort((a, b) =>
       (updated.get(b.name) || '').localeCompare(updated.get(a.name) || '') || a.no - b.no);
     return head(['No', 'Medicine', 'Unit', 'Qty', 'Total Qty', 'Exp Date', 'Unit Price', 'Total Price', 'Actions']) + list.map(i =>
-      `<tr class="${!i.exp ? '' : i.exp < now ? 'expired' : i.exp <= soon ? 'soon' : ''}"><td>${i.no}</td><td>${esc(i.name)}<small>${esc(i.note)}</small>${batches(i).length > 1 ? batches(i).map(b => `<small>Batch ${month(b.exp) || 'no date'}: ${b.qty} at ${money(b.price)}${b.exp && b.exp < now ? ' (expired)' : ''}</small>`).join('') : ''}</td><td>${esc(i.unit)}</td>
+      `<tr class="${!i.exp ? '' : i.exp < now ? 'expired' : i.exp <= soon ? 'soon' : ''}"><td>${i.no}</td><td>${esc(i.name)}${i.sell ? `<small class="price-tag">Sell: ${money(i.sell)}</small>` : ''}<small>${esc(i.note)}</small>${batches(i).length > 1 ? batches(i).map((b, k) => `<small class="batch"><b>${i.no}${String.fromCharCode(97 + k)}</b> Exp ${month(b.exp) || 'no date'}, ${b.qty} at ${money(b.price)}${b.exp && b.exp < now ? ' (expired)' : ''}</small>`).join('') : ''}</td><td>${esc(i.unit)}</td>
       <td class="num">${i.parts.map((p, k) => k ? mark(p) : p).join(' ')}</td><td class="num ${total(i) <= i.low ? 'low' : ''}">${total(i)}</td>
       <td>${month(i.exp)}</td><td>${i.price ? money(i.price) : ''}</td><td>${i.price ? money(value(i)) : ''}</td>
       <td><details class="menu"><summary aria-label="Actions">☰</summary><div class="drop">
