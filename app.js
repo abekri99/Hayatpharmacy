@@ -639,10 +639,10 @@ function tools() {
     const date = (label, name, value) => `<label class="date">${label}<input type="date" value="${value}" onchange="${name}=this.value;render()"></label>`;
     return date('From', 'from', from) + date('To', 'to', to) + panels();
   }
-  const add = { Inventory: `<button onclick="editItem()">Add medicine</button>`, Buy: `<button class="buy" onclick="trade('buy')">New purchase</button>`, Sell: `<button class="sell" onclick="trade('sell')">New sale</button>` }[tab] || '';
+  const add = { Inventory: `<button onclick="editItem()">Add medicine</button>`, Buy: `<button class="buy" onclick="trade('buy')">New purchase</button>`, Sell: `<button class="sell addsell" onclick="trade('sell')">＋ Add sell</button>` }[tab] || '';
   const order = tab === 'Inventory' ? sortMenu() : '';
-  const chips = ['History', 'Buy', 'Sell'].includes(tab) ? ['Today', 'Week', 'Month', 'All'].map(p => `<button class="${p === period ? '' : 'plain'}" onclick="period='${p}';render()">${p}</button>`).join('') : '';
-  return `${chips}${add}<input type="search" placeholder="Search medicine" value="${esc(query)}" oninput="query=this.value;$('#table').innerHTML=rows()">${order}`;
+  const chips = ['History', 'Buy', 'Sell'].includes(tab) ? ['All', 'Today', 'Week', 'Month'].map(p => `<button class="${p === period ? '' : 'plain'}" onclick="period='${p}';render()">${p}</button>`).join('') : '';
+  return `${chips && `<div class="chips">${chips}</div>`}${add}<input type="search" placeholder="Search medicine" value="${esc(query)}" oninput="query=this.value;$('#table').innerHTML=rows()">${order}`;
 }
 function render() {
   // Staff have no Buy or History tab
