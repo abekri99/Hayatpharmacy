@@ -43,7 +43,13 @@ const log = (name, text) => db.log.push({ at: new Date().toISOString(), name, te
 const find = id => { const i = db.items.find(x => x.id === +id); need(i, 'Medicine not found'); return i; };
 const whole = n => Number.isInteger(+n) && +n >= 0;
 
-// Batches: each medicine holds [{exp, qty, price}]. price is the cost per unit.
+// Batches: each medicine holds [{exp, qty, price, n1, n2}]. price is the cost per unit, n1 and n2 are notes.
+const notes = (a, b = a) => ({ n1: (a || '').trim(), n2: (b || '').trim() });
+const notesOf = b => ({ n1: b.n1 || '', n2: b.n2 || '' });
+const noteText = b => [b.n1, b.n2].filter(Boolean).join(' · ');
+const batchText = b => `Exp ${month(b.exp) || 'no date'}${noteText(b) ? ` (${noteText(b)})` : ''}`;
+// Two lots with the same expiry share one batch, so keep the notes of both
+const joinNotes = (a, b) => [...new Set([a, b].flatMap(x => (x || '').split('; ')).filter(Boolean))].join('; ');
 const round = n => Math.round(n * 100) / 100;
 const thisMonth = () => today().slice(0, 7);
 const byExp = (a, b) => (a.exp || '9999').localeCompare(b.exp || '9999');
@@ -64,11 +70,12 @@ function sync(i) {
   if (qty) i.price = round(i.batches.reduce((n, b) => n + b.qty * b.price, 0) / qty);
 }
 // Add units, joining a batch with the same expiry month
-function put(i, add) {
+function put(i, add, returned) {
   add.forEach(a => {
     const b = i.batches.find(x => x.exp === a.exp);
     if (!b) return i.batches.push({ ...a });
     b.price = round((b.qty * b.price + a.qty * a.price) / (b.qty + a.qty)); b.qty += a.qty;
+    if (!returned) Object.assign(b, { n1: joinNotes(b.n1, a.n1), n2: joinNotes(b.n2, a.n2) });
   });
 }
 // Remove units, earliest expiry first
@@ -76,14 +83,14 @@ function take(i, qty, expiredToo, pick = 'auto') {
   const ok = i.batches.filter(b => (expiredToo || !b.exp || b.exp >= thisMonth()) && (pick === 'auto' || b.exp === pick)).sort(byExp);
   need(ok.reduce((n, b) => n + b.qty, 0) >= qty, pick === 'auto' ? 'Not enough stock that is in date' : 'Not enough in date stock in that batch');
   const used = [];
-  ok.forEach(b => { const n = Math.min(b.qty, qty); if (n) { b.qty -= n; qty -= n; used.push({ exp: b.exp, qty: n, price: b.price }); } });
+  ok.forEach(b => { const n = Math.min(b.qty, qty); if (n) { b.qty -= n; qty -= n; used.push({ exp: b.exp, qty: n, price: b.price, ...notesOf(b) }); } });
   return used;
 }
 // Change the batch that a purchase created
 function changeBought(i, t, qty, worth) {
   const b = i.batches.find(x => x.exp === t.exp), change = qty - t.qty;
   if (!b) { // older purchase with no matching batch
-    if (change > 0) put(i, [{ exp: t.exp || '', qty: change, price: worth / qty }]); else take(i, -change, true);
+    if (change > 0) put(i, [{ exp: t.exp || '', qty: change, price: worth / qty, ...notesOf(t) }]); else take(i, -change, true);
     return;
   }
   need(b.qty + change >= 0, 'Cannot reduce: that batch was already sold');
@@ -94,9 +101,9 @@ const soldFrom = (i, t) => t.used || [{ exp: i.batches[0]?.exp ?? i.exp ?? '', q
 
 // Batches added with the "Add another batch" button
 const extraBatches = d => Object.keys(d).filter(k => /^nq\d+$/.test(k)).map(k => k.slice(2))
-  .filter(n => d['nq' + n] || d['ne' + n]).map(n => {
+  .filter(n => d['nq' + n] || d['ne' + n] || d['nx' + n] || d['ny' + n]).map(n => {
     need(whole(d['nq' + n]) && +d['nq' + n] > 0 && d['ne' + n] && +d['np' + n] >= 0, 'Each new batch needs a quantity, expiry month and price');
-    return { exp: d['ne' + n], qty: +d['nq' + n], price: +d['np' + n] };
+    return { exp: d['ne' + n], qty: +d['nq' + n], price: +d['np' + n], ...notes(d['nx' + n], d['ny' + n]) };
   });
 
 const actions = {
@@ -118,7 +125,7 @@ const actions = {
       const last = db.items.length + 1, no = d.no ? +d.no : last;
       need(Number.isInteger(no) && no >= 1 && no <= last, `Number must be from 1 to ${last}`);
       const item = { id: db.nextId++, ...v, exp: d.exp, price: +d.price, batches: [] };
-      put(item, [...(+d.total ? [{ exp: d.exp, qty: +d.total, price: +d.price }] : []), ...extraBatches(d)]);
+      put(item, [...(+d.total ? [{ exp: d.exp, qty: +d.total, price: +d.price, ...notes(d.n1, d.n2) }] : []), ...extraBatches(d)]);
       const qty = item.batches.reduce((n, b) => n + b.qty, 0);
       item.parts = [qty]; sync(item);
       db.items.splice(no - 1, 0, item);
@@ -136,11 +143,14 @@ const actions = {
       if (!b) i.batches.push(b = { exp: w.exp, qty: 0, price: w.price });
       need(b.qty + qty - w.qty >= 0, 'That batch was sold meanwhile. Open it again.');
       b.qty += qty - w.qty;
+      const old = notesOf(w), typed = notes(d['bx' + k], d['by' + k]);
+      const renoted = typed.n1 !== old.n1 || typed.n2 !== old.n2;
+      if (renoted) edits.push(`batch ${month(w.exp) || 'no date'} notes: "${noteText(old)}" → "${noteText(typed)}"`);
       if (qty !== w.qty || exp !== w.exp || price !== w.price) edits.push(`batch ${month(w.exp) || 'no date'}: ${w.qty} at ${w.price} → ${qty} at ${price}, expiry ${month(exp) || 'none'}`);
       edits.moved ||= [];
-      edits.moved.push([b, exp, price !== w.price ? price : b.price]);
+      edits.moved.push([b, exp, price !== w.price ? price : b.price, renoted ? typed : {}]);
     });
-    (edits.moved || []).forEach(([b, exp, price]) => Object.assign(b, { exp, price }));
+    (edits.moved || []).forEach(([b, exp, price, typed]) => Object.assign(b, { exp, price }, typed));
     extraBatches(d).forEach(b => { i.batches.push(b); edits.push(`new batch ${month(b.exp)}: ${b.qty} at ${b.price}`); });
     const merged = i.batches; i.batches = []; put(i, merged.filter(b => b.qty > 0));
     const now = i.batches.reduce((n, b) => n + b.qty, 0), diff = now - old;
@@ -159,6 +169,7 @@ const actions = {
     log(i.name, `Deleted (quantity was ${total(i)})`);
   },
   trade(d) {
+    need(d.itemId, 'Search and choose the medicine');
     const i = find(d.itemId), qty = +d.qty, price = +d.price, buy = d.kind === 'buy', old = total(i);
     need(Number.isInteger(qty) && qty > 0, 'Quantity must be 1 or more');
     need(d.price !== '' && price >= 0, 'Enter the price per unit');
@@ -169,12 +180,13 @@ const actions = {
     const prevPrice = i.price || 0;
     i.batches = batches(i);
     let used, cost;
-    if (buy) put(i, [{ exp: d.exp, qty, price }]);
+    need(buy || d.batch !== 'choose', 'Choose which batch you are selling');
+    if (buy) put(i, [{ exp: d.exp, qty, price, ...notes(d.n1, d.n2) }]);
     else { used = take(i, qty, false, d.batch); cost = round(used.reduce((n, u) => n + u.qty * u.price, 0) / qty); }
     i.parts.push(buy ? qty : -qty); sync(i);
     db.trades.push({ id: db.nextId++, kind: buy ? 'buy' : 'sell', itemId: i.id, name: i.name, qty, price, total: qty * price,
-      party: d.party.trim(), seller: d.seller?.trim() || '', date: d.date, exp: d.exp || '', ...(buy ? { prevPrice } : { cost, used, picked: d.batch || 'auto' }) });
-    log(i.name, `${buy ? 'Bought from' : 'Sold to'} ${d.party}${buy ? '' : ' by ' + d.seller}: ${buy ? '+' : '-'}${qty} at ${price}, total ${old} → ${total(i)}${i.price !== prevPrice ? `, unit price ${prevPrice} → ${i.price}` : ''}`);
+      party: d.party.trim(), seller: d.seller?.trim() || '', date: d.date, exp: d.exp || '', ...(buy ? { prevPrice, ...notes(d.n1, d.n2) } : { cost, used, picked: d.batch ?? 'auto' }) });
+    log(i.name, `${buy ? 'Bought from' : 'Sold to'} ${d.party}${buy ? '' : ' by ' + d.seller}: ${buy ? '+' : '-'}${qty} at ${price}, total ${old} → ${total(i)}${buy ? '' : `, from batch ${used.map(u => `${batchText(u)} ×${u.qty}`).join(', ')}`}${i.price !== prevPrice ? `, unit price ${prevPrice} → ${i.price}` : ''}`);
   },
   editTrade(d) {
     const t = db.trades.find(x => x.id === +d.id); need(t, 'Record not found');
@@ -191,7 +203,7 @@ const actions = {
       const from = soldFrom(i, t).map(u => ({ ...u }));
       let back = t.qty - qty;
       if (back > 0) { // return the latest-dated units first
-        for (let k = from.length - 1; k >= 0 && back; k--) { const n = Math.min(from[k].qty, back); from[k].qty -= n; back -= n; put(i, [{ ...from[k], qty: n }]); }
+        for (let k = from.length - 1; k >= 0 && back; k--) { const n = Math.min(from[k].qty, back); from[k].qty -= n; back -= n; put(i, [{ ...from[k], qty: n }], true); }
       } else if (back < 0) from.push(...take(i, -back, false, t.picked));
       t.used = from.filter(u => u.qty);
       t.cost = round(t.used.reduce((n, u) => n + u.qty * u.price, 0) / qty);
@@ -202,12 +214,16 @@ const actions = {
     Object.assign(t, { qty, price, total: qty * price, party: d.party.trim(), seller: d.seller?.trim() || '', date: d.date });
     log(i.name, `Edited ${t.kind} (${t.party}): ${was} → ${qty} at ${price}, stock ${have} → ${left}${i.price !== before ? `, unit price ${before} → ${i.price}` : ''}`);
   },
+  // Several medicines sold together: every line is saved, or none
+  sale(d) {
+    JSON.parse(d.lines).forEach(line => actions.trade({ ...d, ...line, kind: 'sell' }));
+  },
   undo(d) {
     const t = db.trades.find(x => x.id === +d.id); need(t, 'Record not found');
     const i = find(t.itemId), change = t.kind === 'buy' ? -t.qty : t.qty;
     need(total(i) + change >= 0, 'Cannot undo: that stock was already sold');
     i.batches = batches(i);
-    if (t.kind === 'sell') put(i, soldFrom(i, t));
+    if (t.kind === 'sell') put(i, soldFrom(i, t), true);
     else changeBought(i, t, 0, 0);
     i.parts.push(change); sync(i);
     db.trades = db.trades.filter(x => x !== t);
@@ -228,9 +244,10 @@ function stats() {
     // Older sales have no saved cost: use the current unit price
     const unit = t.cost || db.items.find(i => i.id === t.itemId)?.price || 0;
     if (!t.cost) estimated++;
-    cogs += unit * t.qty;
+    const cost = t.used ? sum(t.used, u => u.qty * u.price) : unit * t.qty;
+    cogs += cost;
     const m = top.get(t.itemId) || { name: t.name, qty: 0, sales: 0, profit: 0 };
-    m.qty += t.qty; m.sales += t.total; m.profit += t.total - unit * t.qty;
+    m.qty += t.qty; m.sales += t.total; m.profit += t.total - cost;
     top.set(t.itemId, m);
   });
   const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() + 3);
@@ -283,7 +300,7 @@ async function excel(period = 'stock') {
   db.items.forEach((i, n) => {
     const r = n + 4, qty = i.parts.map((p, k) => k && p > 0 ? '+' + p : p).join(' ');
     ws.addRow([n + 1, i.name, i.unit, qty, total(i), i.exp ? i.exp.slice(5) + '/' + i.exp.slice(2, 4) : '',
-      i.price || null, i.price ? { formula: `E${r}*G${r}`, result: total(i) * i.price } : null]);
+      i.price || null, i.price ? (batches(i).length > 1 ? round(value(i)) : { formula: `E${r}*G${r}`, result: total(i) * i.price }) : null]);
   });
   [6, 44, 8, 14, 10, 10, 11, 13].forEach((w, k) => ws.getColumn(k + 1).width = w);
   titleBox(ws, 'H');
@@ -291,7 +308,7 @@ async function excel(period = 'stock') {
     c.border = { top: { style: 'thin' }, bottom: { style: 'thin' }, left: { style: 'thin' }, right: { style: 'thin' } };
     if (n === 3) c.font = { bold: true };
   }); });
-  const stockValue = db.items.reduce((sum, i) => sum + total(i) * (i.price || 0), 0);
+  const stockValue = db.items.reduce((sum, i) => sum + value(i), 0);
   ws.addRow([]);
   const quantity = db.items.reduce((sum, i) => sum + total(i), 0);
   const row = ws.addRow([null, `Total inventory (${db.items.length} medicines)`, null, null, quantity, null, 'Total value', stockValue]);
@@ -300,7 +317,7 @@ async function excel(period = 'stock') {
   await saveFile('jemal-inventory.xlsx', await wb.xlsx.writeBuffer());
 }
 
-let db, tab = 'Inventory', query = '', sort = 'no', from = '', to = '', submit;
+let db, tab = 'Inventory', query = '', sort = 'no', unit = '', from = '', to = '', submit;
 const $ = s => document.querySelector(s);
 const esc = v => String(v ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const total = i => i.parts.reduce((a, b) => a + b, 0);
@@ -331,26 +348,122 @@ $('#form').onsubmit = async e => {
   catch (err) { $('#error').textContent = err.message; }
 };
 $('#cancel').onclick = () => $('dialog').close();
+// Sell form: show quantity × price while typing
+$('#form').addEventListener('input', showTotals);
 
-function batchOptions(id) {
-  const i = db.items.find(x => x.id === +id), no = db.items.indexOf(i) + 1;
-  return '<option value="auto">Earliest expiry first</option>' + (i ? batches(i) : []).map((b, k) => {
+// Sell form: a required choice when there are 2 or more batches, otherwise just show the one there is
+function batchChooser(id) {
+  const i = db.items.find(x => x.id === +id), list = i ? batches(i) : [];
+  if (!list.length) return '';
+  if (list.length === 1) return `<p class="only">Batch: ${esc(batchText(list[0]))}, ${list[0].qty} left</p>`;
+  const no = db.items.indexOf(i) + 1;
+  const option = (value, text, off) => `<button type="button" data-v="${value}" onclick="pickBatch(this)" ${off ? 'disabled' : ''}>${text}</button>`;
+  return '<div class="field">Which batch are you selling?<input type="hidden" name="batch" value="choose"><details class="pick"><summary>Choose a batch</summary><div>' + list.map((b, k) => {
     const old = b.exp && b.exp < thisMonth();
-    return `<option value="${b.exp}" ${old ? 'disabled' : ''}>${no}${String.fromCharCode(97 + k)}: Exp ${month(b.exp) || 'no date'}, ${b.qty} left${old ? ' (expired)' : ''}</option>`;
-  }).join('');
+    return option(b.exp, `${no}${String.fromCharCode(97 + k)}: ${esc(batchText(b))}, ${b.qty} left${old ? ' (expired)' : ''}`, old);
+  }).join('') + option('auto', 'More than one batch (earliest expiry first)') + '</div></details></div>';
 }
+function pickBatch(button) {
+  const box = button.closest('.pick');
+  $('#form [name=batch]').value = button.dataset.v;
+  box.querySelector('summary').textContent = button.textContent;
+  box.querySelectorAll('button').forEach(b => b.classList.toggle('on', b === button));
+  box.open = false;
+}
+// Tapping anywhere else closes the batch list
+document.addEventListener('click', e => document.querySelectorAll('.pick[open]').forEach(p => { if (!p.contains(e.target)) p.open = false; }));
+// Sell form: medicines already added to this sale
+let cart = [];
+// Run fn as if the added medicines were sold, then put the stock back
+function withCart(fn, lines = cart) {
+  const before = JSON.stringify(db);
+  try {
+    lines.forEach(l => actions.trade({ ...l, kind: 'sell', party: '-', seller: '-', date: today() }));
+    return fn();
+  } finally { db = JSON.parse(before); }
+}
+const currentLine = () => {
+  const f = $('#form').elements;
+  return { itemId: f.itemId.value, batch: f.batch?.value, qty: f.qty.value, price: f.price.value };
+};
+function showTotals() {
+  if (!$('#sum')) return;
+  const f = $('#form').elements, worth = l => round(l.qty * l.price);
+  const added = cart.reduce((n, l) => n + worth(l), 0);
+  $('#sum').textContent = cart.length ? `Grand total: ${money(round(added + worth(currentLine())))}` : `Total: ${money(worth(currentLine()))}`;
+  $('#cart').hidden = !cart.length;
+  $('#cart').innerHTML = `<h3>In this sale (${cart.length})</h3>` + cart.map((l, n) =>
+    `<div class="line"><span>${esc(l.name)}<i>${l.label ? esc(l.label) + ' · ' : ''}${l.qty} × ${money(+l.price)}</i></span><b>${money(worth(l))}</b><button type="button" aria-label="Remove" onclick="removeLine(${n})">✕</button></div>`).join('') +
+    `<div class="line"><span>Added so far</span><b>${money(added)}</b></div>`;
+}
+function addLine() {
+  const line = currentLine();
+  try {
+    withCart(() => {}, [...cart, line]);
+  } catch (e) { $('#error').textContent = e.message; return; }
+  line.name = db.items.find(i => i.id === +line.itemId).name;
+  line.label = withCart(() => {
+    const list = batches(db.items.find(i => i.id === +line.itemId));
+    const chosen = list.length === 1 ? list[0] : list.find(b => b.exp === line.batch);
+    return chosen ? batchText(chosen) : 'More than one batch';
+  });
+  cart.push(line);
+  ['itemId', 'qty', 'price'].forEach(n => $('#form').elements[n].value = '');
+  $('#find').value = ''; $('#chooser').innerHTML = ''; $('#error').textContent = '';
+  showTotals();
+  $('dialog').scrollTop = 0;
+}
+function removeLine(n) {
+  cart.splice(n, 1);
+  const id = +$('#form').elements.itemId.value;
+  if (id) pickMedicine(id);
+  showTotals();
+}
+// Confirm: the added medicines, plus the one still in the boxes if any
+function saveSale(d) {
+  const line = currentLine(), filled = line.itemId || line.qty || line.price || $('#find').value;
+  if (!cart.length) return send({ ...d, type: 'trade', kind: 'sell' });
+  return send({ ...d, type: 'sale', lines: JSON.stringify(filled ? [...cart, line] : cart) });
+}
+
+// Buy and Sell forms: type to search for the medicine, then tap it
+function medicineSearch(id) {
+  const i = db.items.find(x => x.id === id);
+  return `<div class="field pick">Medicine<input type="hidden" name="itemId" value="${i ? i.id : ''}"><input type="search" id="find" value="${esc(i?.name)}" placeholder="Search medicine" aria-label="Search medicine" autocomplete="off" onclick="this.select();findMedicine('')" oninput="typedMedicine(this.value)" onkeydown="if(event.key==='Enter')event.preventDefault()"><div id="found" hidden></div></div>`;
+}
+function findMedicine(text) {
+  const list = db.items.filter(i => i.name.toLowerCase().includes(text.trim().toLowerCase()));
+  $('#found').innerHTML = withCart(() => list.map(i => db.items.find(x => x.id === i.id))).map(i => `<button type="button" onclick="pickMedicine(${i.id})" ${total(i) || !$('#chooser') ? '' : 'disabled'}>${esc(i.name)} (${total(i) ? total(i) + ' in stock' : 'out of stock'})</button>`).join('') || '<p>No medicine found.</p>';
+  $('#found').hidden = false;
+}
+// Changing the search text drops the earlier choice, so the wrong medicine can't be sold
+function typedMedicine(text) {
+  $('#form [name=itemId]').value = '';
+  if ($('#chooser')) $('#chooser').innerHTML = '';
+  findMedicine(text);
+}
+function pickMedicine(id) {
+  $('#error').textContent = '';
+  $('#form [name=itemId]').value = id;
+  $('#find').value = db.items.find(x => x.id === id).name;
+  $('#found').hidden = true;
+  if ($('#chooser')) $('#chooser').innerHTML = withCart(() => batchChooser(id));
+}
+document.addEventListener('click', e => { if ($('#found') && !e.target.closest('#find, #found')) $('#found').hidden = true; });
 let extra = 0;
 function addBatch(button) {
   const n = extra++;
   button.insertAdjacentHTML('beforebegin', field('New batch quantity', 'nq' + n, '', 'number', 'min="1"') +
-    field('New batch expiry', 'ne' + n, '', 'month') + field('New batch unit price', 'np' + n, '', 'number', 'min="0" step="any"'));
+    field('New batch expiry', 'ne' + n, '', 'month') + field('New batch unit price', 'np' + n, '', 'number', 'min="0" step="any"') +
+    field('New batch note 1', 'nx' + n) + field('New batch note 2', 'ny' + n));
 }
 const moreButton = '<button type="button" class="plain" onclick="addBatch(this)">+ Add another batch</button>';
 function batchFields(i) {
   const list = batches(i);
   return `<input type="hidden" name="was" value="${esc(JSON.stringify(list))}">` +
     list.map((b, k) => field(`Batch ${k + 1} quantity`, 'bq' + k, b.qty, 'number', 'min="0" required') +
-      field(`Batch ${k + 1} expiry`, 'be' + k, b.exp, 'month') + field(`Batch ${k + 1} unit price`, 'bp' + k, b.price, 'number', 'min="0" step="any" required')).join('');
+      field(`Batch ${k + 1} expiry`, 'be' + k, b.exp, 'month') + field(`Batch ${k + 1} unit price`, 'bp' + k, b.price, 'number', 'min="0" step="any" required') +
+      field(`Batch ${k + 1} note 1`, 'bx' + k, b.n1) + field(`Batch ${k + 1} note 2`, 'by' + k, b.n2)).join('');
 }
 function editItem(id) {
   extra = 0;
@@ -359,23 +472,25 @@ function editItem(id) {
     field(`Number (1 to ${db.items.length + (id ? 0 : 1)})`, 'no', id ? db.items.indexOf(i) + 1 : db.items.length + 1, 'number', `min="1" max="${db.items.length + (id ? 0 : 1)}" step="1" required`) +
     field('Medicine', 'name', i.name, 'text', 'required') + field('Unit', 'unit', i.unit) +
     (id ? batchFields(i) : field('Total quantity', 'total', 0, 'number', 'min="0" required') +
-      field('Expiry month', 'exp', '', 'month') + field('Unit price', 'price', 0, 'number', 'min="0" step="any"')) + moreButton +
+      field('Expiry month', 'exp', '', 'month') + field('Unit price', 'price', 0, 'number', 'min="0" step="any"') +
+      field('Batch note 1', 'n1') + field('Batch note 2', 'n2')) + moreButton +
     field('Low stock limit', 'low', i.low, 'number', 'min="0"') + field('Note', 'note', i.note),
     d => send({ ...d, type: 'saveItem', id }));
 }
 function trade(kind, id) {
   const buy = kind === 'buy';
-  const options = db.items.map(i => `<option value="${i.id}" ${i.id === id ? 'selected' : ''}>${esc(i.name)} (${total(i)} in stock)</option>`).join('');
+  cart = [];
   open(buy ? 'Buy medicine' : 'Sell medicine',
-    `<label>Medicine<select name="itemId"${buy ? '' : ` onchange="$('[name=batch]').innerHTML=batchOptions(this.value)"`}>${options}</select></label>` +
-    (buy ? '' : `<label>Batch<select name="batch">${batchOptions(id || db.items[0]?.id)}</select></label>`) +
-    (buy ? field('Bought from (supplier)', 'party', '', 'text', 'required')
-      : field('Sold by', 'seller', '', 'text', 'required') + field('Sold to (customer)', 'party', '', 'text', 'required')) +
-    field('Quantity', 'qty', '', 'number', 'min="1" required') +
-    field('Price per unit', 'price', '', 'number', 'min="0" step="any" required') +
-    (buy ? field('Expiry month of this batch', 'exp', '', 'month', 'required') : '') +
-    field('Date', 'date', today(), 'date', 'required'),
-    d => send({ ...d, type: 'trade', kind }));
+    (buy ? '' : '<div id="cart" hidden></div>') + medicineSearch(id) + (buy ? '' : `<div id="chooser">${batchChooser(id)}</div>`) +
+    (buy ? field('Bought from (supplier)', 'party', '', 'text', 'required') : '') +
+    field('Quantity', 'qty', '', 'number', buy ? 'min="1" required' : 'min="1"') +
+    field('Price per unit', 'price', '', 'number', buy ? 'min="0" step="any" required' : 'min="0" step="any"') +
+    (buy ? '' : '<button type="button" class="plain" onclick="addLine()">+ Add another medicine</button>' +
+      field('Sold by', 'seller', '', 'text', 'required') + field('Sold to (customer)', 'party', '', 'text', 'required')) +
+    (buy ? field('Expiry month of this batch', 'exp', '', 'month', 'required') + field('Batch note 1', 'n1') + field('Batch note 2', 'n2') : '') +
+    field('Date', 'date', today(), 'date', 'required') + (buy ? '' : '<p id="sum">Total: 0</p>'),
+    d => buy ? send({ ...d, type: 'trade', kind }) : saveSale(d));
+  if (id) document.activeElement.blur(); // medicine already chosen: don't open the keyboard
 }
 function editTrade(id) {
   const t = db.trades.find(x => x.id === id), buy = t.kind === 'buy';
@@ -390,12 +505,43 @@ function editTrade(id) {
 function act(type, id, question) { open(question, '', () => send({ type, id })); }
 const mark = p => `<span class="${p > 0 ? 'plus' : 'minus'}">${p > 0 ? '+' : ''}${p}</span>`;
 const head = cols => '<tr>' + cols.map(c => `<th>${c}</th>`).join('') + '</tr>';
+// Inventory sort and unit filter. The unit choices always come from the medicines saved now.
+const SORTS = [['no', 'Sheet order'], ['name', 'By name'], ['qty', 'Lowest quantity'], ['exp', 'Earliest expiry'], ['updated', 'Recently updated']];
+const unitKey = u => (u || '').trim().toLowerCase();
+const units = () => [...new Map(db.items.filter(i => unitKey(i.unit)).map(i => [unitKey(i.unit), i.unit.trim()]))].sort((a, b) => a[0].localeCompare(b[0]));
+const sortLabel = () => SORTS.find(s => s[0] === sort)[1] + (unit ? ` · ${unit}` : '');
+function sortMenu() {
+  return `<div class="sorter"><button type="button" class="plain" id="sortbtn" onclick="toggleSort()">${esc(sortLabel())} ▾</button><div id="sortlist" hidden>` +
+    SORTS.map(([v, l]) => `<button type="button" class="${v === sort ? 'on' : ''}" onclick="sort='${v}';render()">${l}</button>`).join('') +
+    `<button type="button" class="${unit ? 'on' : ''}" onclick="toggleUnits()">Unit ▸</button><div id="unitlist" hidden></div></div></div>`;
+}
+function toggleSort() { $('#sortlist').hidden = !$('#sortlist').hidden; $('#unitlist').hidden = true; }
+// Open the unit types beside the menu (on whichever side has room)
+function toggleUnits() {
+  const box = $('#unitlist');
+  if (!box.hidden) { box.hidden = true; return; }
+  box.innerHTML = [['', 'All units'], ...units()].map(([k, name]) => `<button type="button" class="${k === unitKey(unit) ? 'on' : ''}" data-u="${esc(k && name)}" onclick="unit=this.dataset.u;render()">${esc(name)}</button>`).join('');
+  box.hidden = false;
+  const menu = $('#sortlist').getBoundingClientRect(), width = box.offsetWidth;
+  const left = menu.right + 6 + width <= innerWidth ? menu.width + 4 : -width - 6;
+  box.style.left = Math.max(left, 4 - menu.left) + 'px';
+}
+document.addEventListener('click', e => { if ($('#sortlist') && !e.target.closest('.sorter')) $('#sortlist').hidden = true; });
+
+// A plain text note of everything in stock: name -- unit -- expiry
+function exportList() {
+  const lines = db.items.filter(i => total(i) > 0).map(i =>
+    [i.name, i.unit || '-', [...new Set(batches(i).map(b => month(b.exp) || 'no date'))].join(', ')].join(' -- '));
+  saveFile('medicine-list.txt', lines.join('\r\n'));
+}
+
 function rows() {
   const match = x => x.name.toLowerCase().includes(query.toLowerCase());
+  if (unit && !units().some(([k]) => k === unitKey(unit))) { unit = ''; if ($('#sortbtn')) $('#sortbtn').textContent = `${sortLabel()} ▾`; }
   if (tab === 'Inventory') {
     const now = today().slice(0, 7), d = new Date(); d.setDate(1); d.setMonth(d.getMonth() + 3);
     const soon = d.toLocaleDateString('en-CA').slice(0, 7);
-    const list = db.items.map((i, n) => ({ ...i, no: n + 1 })).filter(match);
+    const list = db.items.map((i, n) => ({ ...i, no: n + 1 })).filter(match).filter(i => !unit || unitKey(i.unit) === unitKey(unit));
     const updated = new Map();
     db.log.forEach(l => {
       if (!updated.has(l.name) || l.at > updated.get(l.name)) updated.set(l.name, l.at);
@@ -406,9 +552,9 @@ function rows() {
     if (sort === 'updated') list.sort((a, b) =>
       (updated.get(b.name) || '').localeCompare(updated.get(a.name) || '') || a.no - b.no);
     return head(['No', 'Medicine', 'Unit', 'Qty', 'Total Qty', 'Exp Date', 'Unit Price', 'Total Price', 'Actions']) + list.map(i =>
-      `<tr class="${!i.exp ? '' : i.exp < now ? 'expired' : i.exp <= soon ? 'soon' : ''}"><td>${i.no}</td><td>${esc(i.name)}<small>${esc(i.note)}</small>${batches(i).length > 1 ? batches(i).map((b, k) => `<small class="batch"><b>${i.no}${String.fromCharCode(97 + k)}</b> Exp ${month(b.exp) || 'no date'}, ${b.qty} at ${money(b.price)}${b.exp && b.exp < now ? ' (expired)' : ''}</small>`).join('') : ''}</td><td>${esc(i.unit)}</td>
+      `<tr class="${!i.exp ? '' : i.exp < now ? 'expired' : i.exp <= soon ? 'soon' : ''}"><td>${i.no}</td><td>${esc(i.name)}<small>${esc(i.note)}</small>${batches(i).length > 1 || batches(i).some(noteText) ? batches(i).map((b, k) => `<small class="batch"><b>${i.no}${String.fromCharCode(97 + k)}</b> Exp ${month(b.exp) || 'no date'}, ${b.qty} at ${money(b.price)}${b.exp && b.exp < now ? ' (expired)' : ''}${noteText(b) ? '<br>' + esc(noteText(b)) : ''}</small>`).join('') : ''}</td><td>${esc(i.unit)}</td>
       <td class="num">${i.parts.map((p, k) => k ? mark(p) : p).join(' ')}</td><td class="num ${total(i) <= i.low ? 'low' : ''}">${total(i)}</td>
-      <td>${month(i.exp)}</td><td>${i.price ? money(i.price) : ''}</td><td>${i.price ? money(value(i)) : ''}</td>
+      <td>${month(i.exp)}</td><td>${batches(i).length > 1 ? [...new Set(batches(i).map(b => money(b.price)))].join(' / ') : i.price ? money(i.price) : ''}</td><td>${i.price ? money(value(i)) : ''}</td>
       <td><details class="menu"><summary aria-label="Actions">☰</summary><div class="drop">
       <button class="buy" onclick="trade('buy',${i.id})">🛒 Buy</button> <button class="sell" onclick="trade('sell',${i.id})">💰 Sell</button>
       <button class="plain wide" onclick="act('clearMarks',${i.id},'Clear the + and - for this medicine?')">🧹 Clear + and -</button> <button class="plain" aria-label="Edit" title="Edit" onclick="editItem(${i.id})">✏️ Edit</button> <button class="plain" aria-label="Delete" title="Delete" onclick="act('deleteItem',${i.id},'Delete this medicine?')">🗑️ Delete</button></div></details></td></tr>`).join('');
@@ -417,7 +563,7 @@ function rows() {
     .map(l => `<tr><td>${new Date(l.at).toLocaleString()}</td><td>${esc(l.name)}${l.by ? ` <span class="tag">${esc(l.by)}</span>` : ''}</td><td>${esc(l.text).replace(/(^|\s)([+-]\d+)/g, (m, gap, n) => gap + mark(+n))}</td></tr>`).join('');
   const list = db.trades.filter(t => tab === 'Reports' ? (window.me?.role === 'admin' || t.kind !== 'buy') && (!from || t.date >= from) && (!to || t.date <= to) : t.kind === tab.toLowerCase() && match(t) && recent(t.date)).reverse();
   return head(['Date', 'Type', 'Medicine', 'Supplier / Customer', 'Sold by', 'Qty', 'Price', 'Total', '']) + list.map(t =>
-    `<tr><td>${esc(t.date)}</td><td class="${t.kind === 'buy' ? 'plus' : 'minus'}">${t.kind}</td><td>${esc(t.name)}</td><td>${esc(t.party)}</td><td>${esc(t.seller)}</td><td>${mark(t.kind === 'buy' ? t.qty : -t.qty)}</td><td>${money(t.price)}</td><td>${money(t.total)}</td>
+    `<tr><td>${esc(t.date)}</td><td class="${t.kind === 'buy' ? 'plus' : 'minus'}">${t.kind}</td><td>${esc(t.name)}${(t.kind === 'sell' ? t.used || [] : [t]).filter(u => t.kind === 'sell' || noteText(u)).map(u => `<small>${esc(batchText(u))}${t.kind === 'sell' ? ` ×${u.qty}` : ''}</small>`).join('')}</td><td>${esc(t.party)}</td><td>${esc(t.seller)}</td><td>${mark(t.kind === 'buy' ? t.qty : -t.qty)}</td><td>${money(t.price)}</td><td>${money(t.total)}</td>
     <td><details class="menu"><summary aria-label="Actions">☰</summary><div class="drop">
     <button class="plain" aria-label="Edit" onclick="editTrade(${t.id})">✏️ Edit</button> <button class="plain" aria-label="Delete" onclick="act('undo',${t.id},'Delete this record and reverse its stock?')">🗑️ Delete</button></div></details></td></tr>`).join('');
 }
@@ -427,8 +573,7 @@ function tools() {
     return date('From', 'from', from) + date('To', 'to', to) + panels();
   }
   const add = { Inventory: `<button onclick="editItem()">Add medicine</button>`, Buy: `<button class="buy" onclick="trade('buy')">New purchase</button>`, Sell: `<button class="sell" onclick="trade('sell')">New sale</button>` }[tab] || '';
-  const order = tab === 'Inventory' ? `<select onchange="sort=this.value;render()">${[['no', 'Sheet order'], ['name', 'By name'], ['qty', 'Lowest quantity'], ['exp', 'Earliest expiry'], ['updated', 'Recently updated']]
-    .map(([v, l]) => `<option value="${v}" ${v === sort ? 'selected' : ''}>${l}</option>`).join('')}</select>` : '';
+  const order = tab === 'Inventory' ? sortMenu() : '';
   const chips = ['History', 'Buy', 'Sell'].includes(tab) ? ['Today', 'Week', 'Month', 'All'].map(p => `<button class="${p === period ? '' : 'plain'}" onclick="period='${p}';render()">${p}</button>`).join('') : '';
   return `${chips}${add}<input type="search" placeholder="Search medicine" value="${esc(query)}" oninput="query=this.value;$('#table').innerHTML=rows()">${order}`;
 }
