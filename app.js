@@ -50,7 +50,12 @@ const notesOf = b => ({ n1: b.n1 || '', n2: b.n2 || '' });
 const noteText = b => [b.n1, b.n2].filter(Boolean).join(' · ');
 const batchText = b => `Exp ${month(b.exp) || 'no date'}${noteText(b) ? ` (${noteText(b)})` : ''}`;
 // Two lots with the same expiry share one batch, so keep the notes of both
-const joinNotes = (a, b) => [...new Set([a, b].flatMap(x => (x || '').split('; ')).filter(Boolean))].join('; ');
+// The sell price is kept where the note was (note / n1). Older text notes are kept but not used as a price
+const sellPrice = v => { const t = String(v ?? '').replace(/,/g, '').trim(); return /^\d+(\.\d+)?$/.test(t) && +t > 0 ? +t : null; };
+const sellOf = (i, b) => sellPrice(i.batches?.length > 1 ? noteText(b) : joinNotes(i.note, noteText(b)));
+const setPrice = used => used?.length && used.every(u => u.sell != null) ? round(used.reduce((n, u) => n + u.qty * u.sell, 0) / used.reduce((n, u) => n + u.qty, 0)) : null;
+// When two sell prices meet, the newest one wins
+const joinNotes = (a, b) => sellPrice(a) !== null && sellPrice(b) !== null ? b.trim() : [...new Set([a, b].flatMap(x => (x || '').split('; ')).filter(Boolean))].join('; ');
 const round = n => Math.round(n * 100) / 100;
 const thisMonth = () => today().slice(0, 7);
 const byExp = (a, b) => (a.exp || '9999').localeCompare(b.exp || '9999');
@@ -97,7 +102,7 @@ function take(i, qty, expiredToo, pick = 'auto') {
   const ok = i.batches.filter(b => (expiredToo || !b.exp || b.exp >= thisMonth()) && (pick === 'auto' || b.exp === pick)).sort(byExp);
   need(ok.reduce((n, b) => n + b.qty, 0) >= qty, pick === 'auto' ? 'Not enough stock that is in date' : 'Not enough in date stock in that batch');
   const used = [];
-  ok.forEach(b => { const n = Math.min(b.qty, qty); if (n) { b.qty -= n; qty -= n; used.push({ exp: b.exp, qty: n, price: b.price, ...notesOf(b) }); } });
+  ok.forEach(b => { const n = Math.min(b.qty, qty); if (n) { b.qty -= n; qty -= n; used.push({ exp: b.exp, qty: n, price: b.price, sell: sellOf(i, b), ...notesOf(b) }); } });
   return used;
 }
 // Change the batch that a purchase created
@@ -141,7 +146,7 @@ const actions = {
     const i = find(d.id), old = total(i), oldPrice = i.price;
     i.batches = batches(i); tidy(i);
     v.note ??= i.note; // with several batches the form has no medicine Note
-    const changes = Object.keys(v).filter(k => String(i[k]) !== String(v[k])).map(k => `${k}: "${i[k]}" → "${v[k]}"`);
+    const changes = Object.keys(v).filter(k => String(i[k]) !== String(v[k])).map(k => `${k === 'note' ? 'sell price' : k}: "${i[k]}" → "${v[k]}"`);
     // Apply only what was changed on the form, so a sale made meanwhile is kept
     const edits = [];
     JSON.parse(d.was).forEach((w, k) => {
@@ -153,7 +158,7 @@ const actions = {
       b.qty += qty - w.qty;
       const old = notesOf(w), typed = notes(d['bx' + k]);
       const renoted = d['bx' + k] !== undefined && typed.n1 !== noteText(old);
-      if (renoted) edits.push(`batch ${month(w.exp) || 'no date'} notes: "${noteText(old)}" → "${noteText(typed)}"`);
+      if (renoted) edits.push(`batch ${month(w.exp) || 'no date'} sell price: "${noteText(old)}" → "${noteText(typed)}"`);
       if (qty !== w.qty || exp !== w.exp || price !== w.price) edits.push(`batch ${month(w.exp) || 'no date'}: ${w.qty} at ${w.price} → ${qty} at ${price}, expiry ${month(exp) || 'none'}`);
       edits.moved ||= [];
       edits.moved.push([b, exp, price !== w.price ? price : b.price, renoted ? typed : {}]);
@@ -193,7 +198,7 @@ const actions = {
     i.parts.push(buy ? qty : -qty); sync(i);
     db.trades.push({ id: db.nextId++, kind: buy ? 'buy' : 'sell', itemId: i.id, name: i.name, qty, price, total: qty * price,
       party: d.party.trim(), seller: d.seller?.trim() || '', date: d.date, exp: d.exp || '', ...(buy ? { prevPrice, ...notes(d.n1, d.n2) } : { cost, used, picked: d.batch ?? 'auto' }) });
-    log(i.name, `${buy ? 'Bought from' : 'Sold to'} ${d.party}${buy ? '' : ' by ' + d.seller}: ${buy ? '+' : '-'}${qty} at ${price}, total ${old} → ${total(i)}${buy ? '' : `, from batch ${used.map(u => `${batchText(u)} ×${u.qty}`).join(', ')}`}${i.price !== prevPrice ? `, unit price ${prevPrice} → ${i.price}` : ''}`);
+    log(i.name, `${buy ? 'Bought from' : 'Sold to'} ${d.party}${buy ? '' : ' by ' + d.seller}: ${buy ? '+' : '-'}${qty} at ${price}, total ${old} → ${total(i)}${buy ? '' : `, from batch ${used.map(u => `${batchText(u)} ×${u.qty}`).join(', ')}`}${i.price !== prevPrice ? `, buy price ${prevPrice} → ${i.price}` : ''}`);
   },
   editTrade(d) {
     const t = db.trades.find(x => x.id === +d.id); need(t, 'Record not found');
@@ -219,7 +224,7 @@ const actions = {
     sync(i);
     const was = `${t.qty} at ${t.price}`;
     Object.assign(t, { qty, price, total: qty * price, party: d.party.trim(), seller: d.seller?.trim() || '', date: d.date });
-    log(i.name, `Edited ${t.kind} (${t.party}): ${was} → ${qty} at ${price}, stock ${have} → ${left}${i.price !== before ? `, unit price ${before} → ${i.price}` : ''}`);
+    log(i.name, `Edited ${t.kind} (${t.party}): ${was} → ${qty} at ${price}, stock ${have} → ${left}${i.price !== before ? `, buy price ${before} → ${i.price}` : ''}`);
   },
   // Several medicines sold together: every line is saved, or none
   sale(d) {
@@ -273,7 +278,9 @@ function stats() {
   });
   const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() + 3);
   const soon = d.toLocaleDateString('en-CA').slice(0, 7);
-  return { sales, cogs, profit: sales - cogs, margin: sales ? (sales - cogs) / sales * 100 : 0, estimated,
+  const held = db.items.map(i => batches(i).map(b => ({ qty: b.qty, sell: sellPrice(batches(i).length > 1 ? noteText(b) : joinNotes(i.note, noteText(b))) })));
+  const sellValue = sum(held.flat(), b => b.qty * (b.sell || 0)), noSell = held.filter(a => a.some(b => b.sell === null)).length;
+  return { sellValue, noSell, sales, cogs, profit: sales - cogs, margin: sales ? (sales - cogs) / sales * 100 : 0, estimated,
     purchases, cash: sales - purchases, stock: sum(db.items, value),
     expiring: sum(db.items.flatMap(batches).filter(b => b.exp && b.exp <= soon), b => b.qty * b.price),
     low: db.items.filter(i => total(i) <= i.low).length,
@@ -295,8 +302,8 @@ function panels() {
     panel('purchases', 'Purchases', period,
       line('Total purchases', money(s.purchases), 'key') + line('Cash flow (sales − purchases)', money(s.cash), sign(s.cash))) +
     panel('stock', 'Stock', 'today',
-      line('Value of remaining stock', money(s.stock), 'key') + line('Expired and expiring (3 months)', money(s.expiring), s.expiring ? 'minus' : '') +
-      line('Low stock medicines', s.low))) +
+      line('Value of remaining stock', money(s.stock), 'key') + line('Value of stock by selling price', money(s.sellValue), 'key') + line('Expired and expiring (3 months)', money(s.expiring), s.expiring ? 'minus' : '') +
+      line('Low stock medicines', s.low) + (s.noSell ? `<p>${s.noSell} medicine(s) have stock with no sell price, not counted.</p>` : ''))) +
     panel('top', 'Top sellers', period, s.top.length
       ? '<ol>' + s.top.map(m => `<li><span>${esc(m.name)}<i>${m.qty} sold · profit ${money(m.profit)}</i></span><b>${money(m.sales)}</b></li>`).join('') + '</ol>'
       : '<p>No sales in this period.</p>') +
@@ -317,14 +324,20 @@ function titleBox(ws, last) {
 async function excel(period = 'stock') {
   const wb = new ExcelJS.Workbook(); if (period !== 'stock') summary(wb, period);
   const ws = wb.addWorksheet('Inventory', { pageSetup: { fitToPage: true, fitToHeight: 0, paperSize: 9 } });
-  ws.addRows([['JEMAL INVENTORY'], ['Annual inventory'], ['No', 'Medicine', 'Unit', 'Qty', 'Total Qty', 'Exp Date', 'Unit Price', 'Total Price']]);
+  ws.addRows([['JEMAL INVENTORY'], ['Annual inventory'], ['No', 'Medicine', 'Unit', 'Qty', 'Total Qty', 'Exp Date', 'Buy Price', 'Sell Price', 'Total Purchase Price', 'Total Sell Price']]);
   db.items.forEach((i, n) => {
     const r = n + 4, qty = hidePrices() ? null : i.parts.map((p, k) => k && p > 0 ? '+' + p : p).join(' ');
+    const list = batches(i), sells = list.map(b => sellPrice(list.length > 1 ? noteText(b) : joinNotes(i.note, noteText(b))));
+    const prices = [...new Set(sells.filter(p => p !== null))], sellTotal = round(list.reduce((n, b, k) => n + b.qty * (sells[k] || 0), 0));
+    const onePrice = prices.length === 1 && !sells.includes(null);
     ws.addRow([n + 1, i.name, i.unit, qty, total(i), i.exp ? i.exp.slice(5) + '/' + i.exp.slice(2, 4) : '',
-      hidePrices() ? null : i.price || null, !hidePrices() && i.price ? (batches(i).length > 1 ? round(value(i)) : { formula: `E${r}*G${r}`, result: total(i) * i.price }) : null]);
+      hidePrices() ? null : i.price || null,
+      onePrice ? prices[0] : prices.join(' / ') || null,
+      !hidePrices() && i.price ? (list.length > 1 ? round(value(i)) : { formula: `E${r}*G${r}`, result: total(i) * i.price }) : null,
+      !prices.length ? null : onePrice ? { formula: `E${r}*H${r}`, result: sellTotal } : sellTotal]);
   });
-  [6, 44, 8, 14, 10, 10, 11, 13].forEach((w, k) => ws.getColumn(k + 1).width = w);
-  titleBox(ws, 'H');
+  [6, 44, 8, 14, 10, 10, 11, 11, 21, 17].forEach((w, k) => ws.getColumn(k + 1).width = w);
+  titleBox(ws, 'J');
   ws.eachRow((row, n) => { if (n > 2) row.eachCell({ includeEmpty: true }, c => {
     c.border = { top: { style: 'thin' }, bottom: { style: 'thin' }, left: { style: 'thin' }, right: { style: 'thin' } };
     if (n === 3) c.font = { bold: true };
@@ -332,9 +345,10 @@ async function excel(period = 'stock') {
   const stockValue = db.items.reduce((sum, i) => sum + value(i), 0);
   ws.addRow([]);
   const quantity = db.items.reduce((sum, i) => sum + total(i), 0);
-  const row = ws.addRow([null, `Total inventory (${db.items.length} medicines)`, null, null, quantity, null, 'Total value', stockValue]);
-  ['B', 'E', 'G', 'H'].forEach(c => row.getCell(c).font = { bold: true });
-  row.getCell('H').numFmt = '#,##0.##';
+  const count = ws.addRow([null, `Total inventory (${db.items.length} medicines)`, null, null, quantity]);
+  const bought = ws.addRow([null, 'Total stock value', null, null, null, null, null, null, hidePrices() ? null : stockValue]);
+  const sold = ws.addRow([null, 'Total stock sell value', null, null, null, null, null, null, null, stats().sellValue]);
+  [count, bought, sold].forEach(row => ['B', 'E', 'I', 'J'].forEach(c => { row.getCell(c).font = { bold: true }; if (c > 'E') row.getCell(c).numFmt = '#,##0.##'; }));
   await saveFile('jemal-inventory.xlsx', await wb.xlsx.writeBuffer());
 }
 
@@ -369,6 +383,18 @@ $('#form').onsubmit = async e => {
   catch (err) { $('#error').textContent = err.message; }
 };
 $('#cancel').onclick = () => $('dialog').close();
+// Sell form: the price starts as the set sell price, unless the seller types another
+function fillPrice() {
+  const f = $('#form').elements;
+  if (cartKind !== 'sell' || !f.price || !f.itemId || f.price.dataset.typed) return;
+  const id = +f.itemId.value, batch = f.batch?.value;
+  let set = null;
+  if (id && batch !== 'choose') try {
+    set = withCart(() => { const i = find(id); i.batches = batches(i); return setPrice(take(i, +f.qty?.value || 1, false, batch || 'auto')); });
+  } catch {}
+  f.price.value = set ?? '';
+}
+$('#form').addEventListener('input', e => { if (e.target.name === 'price') e.target.dataset.typed = e.target.value === '' ? '' : '1'; });
 // Sell form: show quantity × price while typing
 $('#form').addEventListener('input', showTotals);
 
@@ -390,6 +416,8 @@ function pickBatch(button) {
   box.querySelector('summary').innerHTML = button.innerHTML;
   box.querySelectorAll('button').forEach(b => b.classList.toggle('on', b === button));
   box.open = false;
+  delete $('#form').elements.price.dataset.typed;
+  showTotals();
 }
 // Tapping anywhere else closes the batch list
 document.addEventListener('click', e => document.querySelectorAll('.pick[open]').forEach(p => { if (!p.contains(e.target)) p.open = false; }));
@@ -422,6 +450,7 @@ function buyHints() {
 }
 function showTotals() {
   if (!$('#sum')) return;
+  fillPrice();
   buyHints();
   const worth = l => round(l.qty * l.price);
   const added = cart.reduce((n, l) => n + worth(l), 0);
@@ -457,6 +486,7 @@ function clearLine() {
   ['itemId', 'qty', 'price', 'exp', 'batchnote', 'isNew', 'newname', 'note'].forEach(n => { if (f[n]) f[n].value = ''; });
   if (f.low) { f.low.value = 3; f.unit.value = 'vial'; $('#newbits').hidden = $('#newnote').hidden = true; }
   $('#find').value = ''; $('#error').textContent = '';
+  if (f.price) delete f.price.dataset.typed;
   if ($('#chooser')) $('#chooser').innerHTML = '';
 }
 function removeLine(n) {
@@ -492,6 +522,7 @@ function findMedicine(text) {
 function typedMedicine(text) {
   const f = $('#form').elements;
   f.itemId.value = '';
+  if (cartKind === 'sell' && f.price) delete f.price.dataset.typed;
   if (f.isNew) { f.isNew.value = ''; $('#newbits').hidden = $('#newnote').hidden = true; }
   if ($('#chooser')) $('#chooser').innerHTML = '';
   findMedicine(text);
@@ -524,8 +555,8 @@ function batchFields(i) {
     return field(label('Total quantity', 'quantity'), 'bq' + k, b.qty, 'number', 'min="0" required') +
       field(label('Expiry month', 'expiry'), 'be' + k, b.exp, 'month') +
       (hidePrices() ? `<input type="hidden" name="bp${k}" value="${b.price}">` // kept unchanged on save
-        : field(label('Unit price', 'unit price'), 'bp' + k, b.price, 'number', 'min="0" step="any" required')) +
-      (many ? field(`Batch ${k + 1} note`, 'bx' + k, noteText(b)) : '');
+        : field(label('Buy price', 'buy price'), 'bp' + k, b.price, 'number', 'min="0" step="any" required')) +
+      (many ? field(`Batch ${k + 1} sell price`, 'bx' + k, noteText(b), 'text', 'inputmode="decimal"') : '');
   }).join('');
 }
 function editItem(id) {
@@ -535,8 +566,8 @@ function editItem(id) {
     field(`Number (1 to ${db.items.length + (id ? 0 : 1)})`, 'no', id ? db.items.indexOf(i) + 1 : db.items.length + 1, 'number', `min="1" max="${db.items.length + (id ? 0 : 1)}" step="1" required`) +
     field('Medicine', 'name', i.name, 'text', 'required') + field('Unit', 'unit', i.unit) +
     (id ? batchFields(i) : field('Total quantity', 'total', 0, 'number', 'min="0" required') +
-      field('Expiry month', 'exp', '', 'month') + field('Unit price', 'price', 0, 'number', 'min="0" step="any"')) +
-    field('Low stock limit', 'low', i.low, 'number', 'min="0"') + (many ? '' : field('Note', 'note', id ? itemNote(i) : '')),
+      field('Expiry month', 'exp', '', 'month') + field('Buy price', 'price', 0, 'number', 'min="0" step="any"')) +
+    field('Low stock limit', 'low', i.low, 'number', 'min="0"') + (many ? '' : field('Sell price', 'note', id ? itemNote(i) : '', 'text', 'inputmode="decimal"')),
     d => send({ ...d, type: 'saveItem', id }));
 }
 // New medicine details, shown on the Buy form when it isn't in the list yet
@@ -551,8 +582,8 @@ function trade(kind, id) {
   open(buy ? 'Buy medicine' : 'Sell medicine', buy
     ? field('Bought from (supplier)', 'party', '', 'text', 'required') + date + '<div id="cart" hidden></div>' + medicineSearch(id) + newFields() +
       '<p class="only" id="stockinfo" hidden></p>' + amounts + field('Expiry month', 'exp', '', 'month') +
-      '<div id="newnote" hidden>' + field('Note', 'note') + '</div>' +
-      '<div id="newbatch" hidden><p class="only"><b>New batch</b>: the expiry is different from the stock you have.</p>' + field('Note for this batch', 'batchnote') + '</div>' +
+      '<div id="newnote" hidden>' + field('Sell price', 'note', '', 'text', 'inputmode="decimal"') + '</div>' +
+      '<div id="newbatch" hidden><p class="only"><b>New batch</b>: the expiry is different from the stock you have.</p>' + field('Sell price for this batch', 'batchnote', '', 'text', 'inputmode="decimal"') + '</div>' +
       more + '<p id="sum">Total: 0</p>'
     : '<div id="cart" hidden></div>' + medicineSearch(id) + `<div id="chooser">${batchChooser(id)}</div>` + amounts + more +
       field('Sold by', 'seller', '', 'text', 'required') + field('Sold to (customer)', 'party', '', 'text', 'required') + date + '<p id="sum">Total: 0</p>',
@@ -602,6 +633,12 @@ function exportList() {
   saveFile('medicine-list.txt', lines.join('\r\n'));
 }
 
+function priceMessage(t) {
+  const set = setPrice(t.used);
+  if (set === null || t.price === set) return '';
+  return `<small class="${t.price < set ? 'minus' : 'plus'}">Sold ${t.price < set ? 'below' : 'above'} the set sell price</small>`;
+}
+
 function rows() {
   const match = x => x.name.toLowerCase().includes(query.toLowerCase());
   if (unit && !units().some(([k]) => k === unitKey(unit))) { unit = ''; if ($('#sortbtn')) $('#sortbtn').textContent = `${sortLabel()} ▾`; }
@@ -618,7 +655,7 @@ function rows() {
     if (sort === 'exp') list.sort((a, b) => (a.exp || '9999').localeCompare(b.exp || '9999'));
     if (sort === 'updated') list.sort((a, b) =>
       (updated.get(b.name) || '').localeCompare(updated.get(a.name) || '') || a.no - b.no);
-    return head(['No', 'Medicine', 'Unit', ...(hidePrices() ? [] : ['Qty']), 'Total Qty', 'Exp Date', ...(hidePrices() ? [] : ['Unit Price', 'Total Price']), 'Actions']) + list.map(i =>
+    return head(['No', 'Medicine', 'Unit', ...(hidePrices() ? [] : ['Qty']), 'Total Qty', 'Exp Date', ...(hidePrices() ? [] : ['Buy Price', 'Total Price']), 'Actions']) + list.map(i =>
       `<tr class="${!i.exp ? '' : i.exp < now ? 'expired' : i.exp <= soon ? 'soon' : ''}"><td>${i.no}</td><td>${esc(i.name)}<small>${esc(itemNote(i))}</small>${batches(i).length > 1 ? batches(i).map((b, k) => `<small class="batch"><b>${i.no}${String.fromCharCode(97 + k)}</b> Exp ${month(b.exp) || 'no date'}, ${b.qty}${hidePrices() ? ' left' : ` at ${money(b.price)}`}${b.exp && b.exp < now ? ' (expired)' : ''}${noteText(b) ? '<br>' + noteTag(b) : ''}</small>`).join('') : ''}</td><td>${esc(i.unit)}</td>
       ${hidePrices() ? '' : `<td class="num">${i.parts.map((p, k) => k ? mark(p) : p).join(' ')}</td>`}<td class="num ${total(i) <= i.low ? 'low' : ''}">${total(i)}</td>
       <td>${month(i.exp)}</td>${hidePrices() ? '' : `<td>${batches(i).length > 1 ? [...new Set(batches(i).map(b => money(b.price)))].join(' / ') : i.price ? money(i.price) : ''}</td><td>${i.price ? money(value(i)) : ''}</td>`}
@@ -629,8 +666,8 @@ function rows() {
   if (tab === 'History') return head(['Date and time', 'Medicine', 'Change']) + db.log.filter(l => match(l) && recent(new Date(l.at).toLocaleDateString('en-CA'))).reverse()
     .map(l => `<tr><td>${new Date(l.at).toLocaleString()}</td><td>${esc(l.name)}${l.by ? ` <span class="tag">${esc(l.by)}</span>` : ''}</td><td>${esc(l.text).replace(/(^|\s)([+-]\d+)/g, (m, gap, n) => gap + mark(+n))}</td></tr>`).join('');
   const list = db.trades.filter(t => tab === 'Reports' ? (window.me?.role === 'admin' || t.kind !== 'buy') && (!from || t.date >= from) && (!to || t.date <= to) : t.kind === tab.toLowerCase() && match(t) && recent(t.date)).reverse();
-  return head(['Date', 'Type', 'Medicine', 'Supplier / Customer', 'Sold by', 'Qty', 'Price', 'Total', '']) + list.map(t =>
-    `<tr><td>${esc(t.date)}</td><td class="${t.kind === 'buy' ? 'plus' : 'minus'}">${t.kind}</td><td>${esc(t.name)}${(t.kind === 'sell' ? t.used || [] : [t]).filter(u => t.kind === 'sell' || noteText(u)).map(u => `<small>${batchHtml(u)}${t.kind === 'sell' ? ` ×${u.qty}` : ''}</small>`).join('')}</td><td>${esc(t.party)}</td><td>${esc(t.seller)}</td><td>${mark(t.kind === 'buy' ? t.qty : -t.qty)}</td><td>${money(t.price)}</td><td>${money(t.total)}</td>
+  return head(['Date', 'Type', 'Medicine', 'Supplier / Customer', tab === 'Buy' ? 'Bought by' : 'Sold by', 'Qty', 'Price', 'Total', '']) + list.map(t =>
+    `<tr><td>${esc(t.date)}</td><td class="${t.kind === 'buy' ? 'plus' : 'minus'}">${t.kind}</td><td>${esc(t.name)}${(t.kind === 'sell' ? t.used || [] : [t]).filter(u => t.kind === 'sell' || noteText(u)).map(u => `<small>${batchHtml(u)}${t.kind === 'sell' ? ` ×${u.qty}` : ''}</small>`).join('')}${tab === 'Sell' ? priceMessage(t) : ''}</td><td>${esc(t.party)}</td><td>${esc(tab === 'Buy' ? t.by : t.seller)}</td><td>${mark(t.kind === 'buy' ? t.qty : -t.qty)}</td><td>${money(t.price)}</td><td>${money(t.total)}</td>
     <td><details class="menu"><summary aria-label="Actions">☰</summary><div class="drop">
     <button class="plain" aria-label="Edit" onclick="editTrade(${t.id})">✏️ Edit</button> <button class="plain" aria-label="Delete" onclick="act('undo',${t.id},'Delete this record and reverse its stock?')">🗑️ Delete</button></div></details></td></tr>`).join('');
 }
