@@ -147,6 +147,10 @@ button.item:hover{background:#def3e9}
 .item i{width:36px;height:36px;display:grid;place-items:center;border-radius:10px;background:#def3e9;font-style:normal}
 button.item.danger{color:#b3261e}button.item.out{margin-top:8px;border-top:1px solid var(--line);border-radius:0}
 
+#side{box-shadow:8px 0 32px #0004;touch-action:pan-y;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+#scrim{display:none;position:fixed;inset:0;z-index:14;background:#0007;touch-action:none}
+#side:not([hidden])+#scrim{display:block}
+
 /* Item menu */
 .drop{width:250px;gap:8px;padding:12px;border-radius:16px;border-color:var(--line);box-shadow:0 16px 40px #064e3b40}
 .drop button{min-height:48px}
