@@ -319,9 +319,9 @@ async function excel(period = 'stock') {
   const ws = wb.addWorksheet('Inventory', { pageSetup: { fitToPage: true, fitToHeight: 0, paperSize: 9 } });
   ws.addRows([['JEMAL INVENTORY'], ['Annual inventory'], ['No', 'Medicine', 'Unit', 'Qty', 'Total Qty', 'Exp Date', 'Unit Price', 'Total Price']]);
   db.items.forEach((i, n) => {
-    const r = n + 4, qty = i.parts.map((p, k) => k && p > 0 ? '+' + p : p).join(' ');
+    const r = n + 4, qty = hidePrices() ? null : i.parts.map((p, k) => k && p > 0 ? '+' + p : p).join(' ');
     ws.addRow([n + 1, i.name, i.unit, qty, total(i), i.exp ? i.exp.slice(5) + '/' + i.exp.slice(2, 4) : '',
-      i.price || null, i.price ? (batches(i).length > 1 ? round(value(i)) : { formula: `E${r}*G${r}`, result: total(i) * i.price }) : null]);
+      hidePrices() ? null : i.price || null, !hidePrices() && i.price ? (batches(i).length > 1 ? round(value(i)) : { formula: `E${r}*G${r}`, result: total(i) * i.price }) : null]);
   });
   [6, 44, 8, 14, 10, 10, 11, 13].forEach((w, k) => ws.getColumn(k + 1).width = w);
   titleBox(ws, 'H');
@@ -514,6 +514,8 @@ function pickMedicine(id) {
   showTotals();
 }
 document.addEventListener('click', e => { if ($('#found') && !e.target.closest('#find, #found')) $('#found').hidden = true; });
+// Sellers don't see buying prices in the inventory, the edit form or the Excel inventory sheet
+const hidePrices = () => window.me?.role !== 'admin';
 // One batch looks like a plain medicine. Two or more are listed one by one, each with its note.
 function batchFields(i) {
   const list = batches(i), many = list.length > 1;
@@ -521,7 +523,8 @@ function batchFields(i) {
     const label = (one, several) => many ? `Batch ${k + 1} ${several}` : one;
     return field(label('Total quantity', 'quantity'), 'bq' + k, b.qty, 'number', 'min="0" required') +
       field(label('Expiry month', 'expiry'), 'be' + k, b.exp, 'month') +
-      field(label('Unit price', 'unit price'), 'bp' + k, b.price, 'number', 'min="0" step="any" required') +
+      (hidePrices() ? `<input type="hidden" name="bp${k}" value="${b.price}">` // kept unchanged on save
+        : field(label('Unit price', 'unit price'), 'bp' + k, b.price, 'number', 'min="0" step="any" required')) +
       (many ? field(`Batch ${k + 1} note`, 'bx' + k, noteText(b)) : '');
   }).join('');
 }
@@ -615,13 +618,13 @@ function rows() {
     if (sort === 'exp') list.sort((a, b) => (a.exp || '9999').localeCompare(b.exp || '9999'));
     if (sort === 'updated') list.sort((a, b) =>
       (updated.get(b.name) || '').localeCompare(updated.get(a.name) || '') || a.no - b.no);
-    return head(['No', 'Medicine', 'Unit', 'Qty', 'Total Qty', 'Exp Date', 'Unit Price', 'Total Price', 'Actions']) + list.map(i =>
-      `<tr class="${!i.exp ? '' : i.exp < now ? 'expired' : i.exp <= soon ? 'soon' : ''}"><td>${i.no}</td><td>${esc(i.name)}<small>${esc(itemNote(i))}</small>${batches(i).length > 1 ? batches(i).map((b, k) => `<small class="batch"><b>${i.no}${String.fromCharCode(97 + k)}</b> Exp ${month(b.exp) || 'no date'}, ${b.qty} at ${money(b.price)}${b.exp && b.exp < now ? ' (expired)' : ''}${noteText(b) ? '<br>' + noteTag(b) : ''}</small>`).join('') : ''}</td><td>${esc(i.unit)}</td>
-      <td class="num">${i.parts.map((p, k) => k ? mark(p) : p).join(' ')}</td><td class="num ${total(i) <= i.low ? 'low' : ''}">${total(i)}</td>
-      <td>${month(i.exp)}</td><td>${batches(i).length > 1 ? [...new Set(batches(i).map(b => money(b.price)))].join(' / ') : i.price ? money(i.price) : ''}</td><td>${i.price ? money(value(i)) : ''}</td>
+    return head(['No', 'Medicine', 'Unit', ...(hidePrices() ? [] : ['Qty']), 'Total Qty', 'Exp Date', ...(hidePrices() ? [] : ['Unit Price', 'Total Price']), 'Actions']) + list.map(i =>
+      `<tr class="${!i.exp ? '' : i.exp < now ? 'expired' : i.exp <= soon ? 'soon' : ''}"><td>${i.no}</td><td>${esc(i.name)}<small>${esc(itemNote(i))}</small>${batches(i).length > 1 ? batches(i).map((b, k) => `<small class="batch"><b>${i.no}${String.fromCharCode(97 + k)}</b> Exp ${month(b.exp) || 'no date'}, ${b.qty}${hidePrices() ? ' left' : ` at ${money(b.price)}`}${b.exp && b.exp < now ? ' (expired)' : ''}${noteText(b) ? '<br>' + noteTag(b) : ''}</small>`).join('') : ''}</td><td>${esc(i.unit)}</td>
+      ${hidePrices() ? '' : `<td class="num">${i.parts.map((p, k) => k ? mark(p) : p).join(' ')}</td>`}<td class="num ${total(i) <= i.low ? 'low' : ''}">${total(i)}</td>
+      <td>${month(i.exp)}</td>${hidePrices() ? '' : `<td>${batches(i).length > 1 ? [...new Set(batches(i).map(b => money(b.price)))].join(' / ') : i.price ? money(i.price) : ''}</td><td>${i.price ? money(value(i)) : ''}</td>`}
       <td><details class="menu"><summary aria-label="Actions">☰</summary><div class="drop">
       <button class="buy" onclick="trade('buy',${i.id})">🛒 Buy</button> <button class="sell" onclick="trade('sell',${i.id})">💰 Sell</button>
-      <button class="plain wide" onclick="act('clearMarks',${i.id},'Clear the + and - for this medicine?')">🧹 Clear + and -</button> <button class="plain" aria-label="Edit" title="Edit" onclick="editItem(${i.id})">✏️ Edit</button> <button class="plain" aria-label="Delete" title="Delete" onclick="act('deleteItem',${i.id},'Delete this medicine?')">🗑️ Delete</button></div></details></td></tr>`).join('');
+      ${hidePrices() ? '' : `<button class="plain wide" onclick="act('clearMarks',${i.id},'Clear the + and - for this medicine?')">🧹 Clear + and -</button>`} <button class="plain" aria-label="Edit" title="Edit" onclick="editItem(${i.id})">✏️ Edit</button> <button class="plain" aria-label="Delete" title="Delete" onclick="act('deleteItem',${i.id},'Delete this medicine?')">🗑️ Delete</button></div></details></td></tr>`).join('');
   }
   if (tab === 'History') return head(['Date and time', 'Medicine', 'Change']) + db.log.filter(l => match(l) && recent(new Date(l.at).toLocaleDateString('en-CA'))).reverse()
     .map(l => `<tr><td>${new Date(l.at).toLocaleString()}</td><td>${esc(l.name)}${l.by ? ` <span class="tag">${esc(l.by)}</span>` : ''}</td><td>${esc(l.text).replace(/(^|\s)([+-]\d+)/g, (m, gap, n) => gap + mark(+n))}</td></tr>`).join('');
