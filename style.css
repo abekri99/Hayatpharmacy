@@ -231,3 +231,7 @@ header h1::before{content:"";display:inline-block;width:32px;height:32px;margin-
 .bn{color:#8a4b00}
 /* Sellers: Unit, Total Qty and Exp Date share one row, so keep the line before Exp Date */
 @media (max-width:700px){tr td[data-label="Exp Date"]:has(+td[data-label=Actions]){border-left:1px solid #aed3c3}}
+
+/* Staff: Sell button on each medicine */
+.staffsell{white-space:nowrap}
+@media (max-width:700px){tr:has(.staffsell) td[data-label=Medicine]{padding-right:104px}}
