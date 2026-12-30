@@ -83,8 +83,8 @@ function reverse(c) {
       if (was && is) ['n1', 'n2'].forEach(n => { if ((was[n] || '') !== (is[n] || '')) c[n] = was[n] || ''; });
     });
     if (q) cur.parts.push(q); else if (total(cur) === total(a)) cur.parts = b.parts;
-    sync(cur);
     ['name', 'unit', 'low', 'note'].forEach(k => { if (b[k] !== a[k]) cur[k] = b[k]; });
+    sync(cur);
   });
   c.trades.forEach(([b]) => { if (b) db.trades = [...db.trades.filter(t => t.id !== b.id), b].sort((x, y) => x.id - y.id); });
 }
