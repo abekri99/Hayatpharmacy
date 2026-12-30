@@ -72,6 +72,8 @@ function tidy(i) {
     if (i.note) { Object.assign(first, { n1: joinNotes(i.note, noteText(first)), n2: '' }); i.note = ''; }
   } else if (first && noteText(first)) { i.note = joinNotes(i.note, noteText(first)); first.n1 = first.n2 = ''; }
 }
+const noteTag = b => noteText(b) ? `<span class="bn">${esc(noteText(b))}</span>` : '';
+const batchHtml = b => `Exp ${month(b.exp) || 'no date'}${noteText(b) ? ` (${noteTag(b)})` : ''}`;
 const itemNote = i => { const list = batches(i); return list.length > 1 ? '' : joinNotes(i.note, list[0] ? noteText(list[0]) : ''); };
 const value = i => batches(i).reduce((n, b) => n + b.qty * b.price, 0);
 function sync(i) {
@@ -374,18 +376,18 @@ $('#form').addEventListener('input', showTotals);
 function batchChooser(id) {
   const i = db.items.find(x => x.id === +id), list = i ? batches(i) : [];
   if (!list.length) return '';
-  if (list.length === 1) return `<p class="only">Batch: ${esc(batchText(list[0]))}, ${list[0].qty} left</p>`;
+  if (list.length === 1) return `<p class="only">Batch: ${batchHtml(list[0])}, ${list[0].qty} left</p>`;
   const no = db.items.indexOf(i) + 1;
   const option = (value, text, off) => `<button type="button" data-v="${value}" onclick="pickBatch(this)" ${off ? 'disabled' : ''}>${text}</button>`;
   return '<div class="field">Which batch are you selling?<input type="hidden" name="batch" value="choose"><details class="pick"><summary>Choose a batch</summary><div>' + list.map((b, k) => {
     const old = b.exp && b.exp < thisMonth();
-    return option(b.exp, `${no}${String.fromCharCode(97 + k)}: ${esc(batchText(b))}, ${b.qty} left${old ? ' (expired)' : ''}`, old);
+    return option(b.exp, `${no}${String.fromCharCode(97 + k)}: ${batchHtml(b)}, ${b.qty} left${old ? ' (expired)' : ''}`, old);
   }).join('') + option('auto', 'More than one batch (earliest expiry first)') + '</div></details></div>';
 }
 function pickBatch(button) {
   const box = button.closest('.pick');
   $('#form [name=batch]').value = button.dataset.v;
-  box.querySelector('summary').textContent = button.textContent;
+  box.querySelector('summary').innerHTML = button.innerHTML;
   box.querySelectorAll('button').forEach(b => b.classList.toggle('on', b === button));
   box.open = false;
 }
@@ -426,7 +428,7 @@ function showTotals() {
   $('#sum').textContent = cart.length ? `Grand total: ${money(round(added + worth(currentLine())))}` : `Total: ${money(worth(currentLine()))}`;
   $('#cart').hidden = !cart.length;
   $('#cart').innerHTML = `<h3>In this ${cartKind === 'buy' ? 'purchase' : 'sale'} (${cart.length})</h3>` + cart.map((l, n) =>
-    `<div class="line"><span>${esc(l.name)}<i>${l.label ? esc(l.label) + ' · ' : ''}${l.qty} × ${money(+l.price)}</i></span><b>${money(worth(l))}</b><button type="button" aria-label="Remove" onclick="removeLine(${n})">✕</button></div>`).join('') +
+    `<div class="line"><span>${esc(l.name)}<i>${l.label ? esc(l.label) + (l.tag ? ` (<span class="bn">${esc(l.tag)}</span>)` : '') + ' · ' : ''}${l.qty} × ${money(+l.price)}</i></span><b>${money(worth(l))}</b><button type="button" aria-label="Remove" onclick="removeLine(${n})">✕</button></div>`).join('') +
     `<div class="line"><span>Added so far</span><b>${money(added)}</b></div>`;
 }
 function addLine() {
@@ -442,7 +444,8 @@ function addLine() {
   } else line.label = withCart(() => {
     const list = batches(item());
     const chosen = list.length === 1 ? list[0] : list.find(b => b.exp === line.batch);
-    return chosen ? batchText(chosen) : 'More than one batch';
+    if (chosen) line.tag = noteText(chosen);
+    return chosen ? `Exp ${month(chosen.exp) || 'no date'}` : 'More than one batch';
   });
   cart.push(line);
   clearLine();
@@ -613,7 +616,7 @@ function rows() {
     if (sort === 'updated') list.sort((a, b) =>
       (updated.get(b.name) || '').localeCompare(updated.get(a.name) || '') || a.no - b.no);
     return head(['No', 'Medicine', 'Unit', 'Qty', 'Total Qty', 'Exp Date', 'Unit Price', 'Total Price', 'Actions']) + list.map(i =>
-      `<tr class="${!i.exp ? '' : i.exp < now ? 'expired' : i.exp <= soon ? 'soon' : ''}"><td>${i.no}</td><td>${esc(i.name)}<small>${esc(itemNote(i))}</small>${batches(i).length > 1 ? batches(i).map((b, k) => `<small class="batch"><b>${i.no}${String.fromCharCode(97 + k)}</b> Exp ${month(b.exp) || 'no date'}, ${b.qty} at ${money(b.price)}${b.exp && b.exp < now ? ' (expired)' : ''}${noteText(b) ? '<br>' + esc(noteText(b)) : ''}</small>`).join('') : ''}</td><td>${esc(i.unit)}</td>
+      `<tr class="${!i.exp ? '' : i.exp < now ? 'expired' : i.exp <= soon ? 'soon' : ''}"><td>${i.no}</td><td>${esc(i.name)}<small>${esc(itemNote(i))}</small>${batches(i).length > 1 ? batches(i).map((b, k) => `<small class="batch"><b>${i.no}${String.fromCharCode(97 + k)}</b> Exp ${month(b.exp) || 'no date'}, ${b.qty} at ${money(b.price)}${b.exp && b.exp < now ? ' (expired)' : ''}${noteText(b) ? '<br>' + noteTag(b) : ''}</small>`).join('') : ''}</td><td>${esc(i.unit)}</td>
       <td class="num">${i.parts.map((p, k) => k ? mark(p) : p).join(' ')}</td><td class="num ${total(i) <= i.low ? 'low' : ''}">${total(i)}</td>
       <td>${month(i.exp)}</td><td>${batches(i).length > 1 ? [...new Set(batches(i).map(b => money(b.price)))].join(' / ') : i.price ? money(i.price) : ''}</td><td>${i.price ? money(value(i)) : ''}</td>
       <td><details class="menu"><summary aria-label="Actions">☰</summary><div class="drop">
@@ -624,7 +627,7 @@ function rows() {
     .map(l => `<tr><td>${new Date(l.at).toLocaleString()}</td><td>${esc(l.name)}${l.by ? ` <span class="tag">${esc(l.by)}</span>` : ''}</td><td>${esc(l.text).replace(/(^|\s)([+-]\d+)/g, (m, gap, n) => gap + mark(+n))}</td></tr>`).join('');
   const list = db.trades.filter(t => tab === 'Reports' ? (window.me?.role === 'admin' || t.kind !== 'buy') && (!from || t.date >= from) && (!to || t.date <= to) : t.kind === tab.toLowerCase() && match(t) && recent(t.date)).reverse();
   return head(['Date', 'Type', 'Medicine', 'Supplier / Customer', 'Sold by', 'Qty', 'Price', 'Total', '']) + list.map(t =>
-    `<tr><td>${esc(t.date)}</td><td class="${t.kind === 'buy' ? 'plus' : 'minus'}">${t.kind}</td><td>${esc(t.name)}${(t.kind === 'sell' ? t.used || [] : [t]).filter(u => t.kind === 'sell' || noteText(u)).map(u => `<small>${esc(batchText(u))}${t.kind === 'sell' ? ` ×${u.qty}` : ''}</small>`).join('')}</td><td>${esc(t.party)}</td><td>${esc(t.seller)}</td><td>${mark(t.kind === 'buy' ? t.qty : -t.qty)}</td><td>${money(t.price)}</td><td>${money(t.total)}</td>
+    `<tr><td>${esc(t.date)}</td><td class="${t.kind === 'buy' ? 'plus' : 'minus'}">${t.kind}</td><td>${esc(t.name)}${(t.kind === 'sell' ? t.used || [] : [t]).filter(u => t.kind === 'sell' || noteText(u)).map(u => `<small>${batchHtml(u)}${t.kind === 'sell' ? ` ×${u.qty}` : ''}</small>`).join('')}</td><td>${esc(t.party)}</td><td>${esc(t.seller)}</td><td>${mark(t.kind === 'buy' ? t.qty : -t.qty)}</td><td>${money(t.price)}</td><td>${money(t.total)}</td>
     <td><details class="menu"><summary aria-label="Actions">☰</summary><div class="drop">
     <button class="plain" aria-label="Edit" onclick="editTrade(${t.id})">✏️ Edit</button> <button class="plain" aria-label="Delete" onclick="act('undo',${t.id},'Delete this record and reverse its stock?')">🗑️ Delete</button></div></details></td></tr>`).join('');
 }
