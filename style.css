@@ -235,3 +235,9 @@ header h1::before{content:"";display:inline-block;width:32px;height:32px;margin-
 /* Staff: Sell button on each medicine */
 .staffsell{white-space:nowrap}
 @media (max-width:700px){tr:has(.staffsell) td[data-label=Medicine]{padding-right:104px}}
+
+/* Shorter date filters on their own row */
+#tools .chips{display:flex;gap:6px;width:100%}
+#tools .chips button{flex:1;max-width:110px;min-height:30px;padding:3px 8px;font-size:13px}
+/* Add sell stands out without being huge */
+#tools .addsell{min-height:44px;padding:8px 20px;font-weight:700;box-shadow:0 4px 12px #c45a0059}
