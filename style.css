@@ -187,3 +187,34 @@ header h1::before{content:"";display:inline-block;width:32px;height:32px;margin-
 /* Batches under a medicine: 1a, 1b */
 .batch{margin-top:7px;padding-top:7px;border-top:1px solid #9dbfb0;color:var(--ink)}
 .batch b{display:inline-block;min-width:30px;color:var(--brand)}
+#fields .only{margin:0 0 12px;font-size:14px;color:#47645a}
+/* Batch drop-down */
+#fields .field{margin-bottom:12px;font-size:13px;font-weight:600;color:#47645a}
+.pick summary{display:flex;justify-content:space-between;align-items:center;gap:8px;min-height:46px;margin-top:4px;padding:8px 16px;border:1px solid var(--line);border-radius:23px;background:#f7fcf9;font-size:16px;font-weight:400;color:var(--ink);cursor:pointer;list-style:none}
+.pick summary::-webkit-details-marker{display:none}
+.pick summary::after{content:"▾";color:var(--brand)}
+.pick[open] summary{border-color:var(--brand)}
+.pick[open] summary::after{content:"▴"}
+.pick>div{margin-top:6px;padding:6px;border:1px solid var(--line);border-radius:16px;background:#fff;box-shadow:0 10px 24px #064e3b26}
+.pick button{display:block;width:100%;min-height:44px;padding:8px 12px;border-radius:10px;background:none;color:var(--ink);font-size:15px;font-weight:400;text-align:left}
+.pick button:hover,.pick button.on{background:#def3e9}
+.pick button:disabled{opacity:.45;cursor:not-allowed}
+#found{max-height:240px;overflow-y:auto}
+#found p{margin:0;padding:10px 12px;font-weight:400}
+#sum{margin:0 0 12px;font-size:18px;font-weight:700;color:var(--brand)}
+/* Medicines already in this sale */
+#cart{margin-bottom:14px;padding:10px 14px;border:1px solid var(--line);border-radius:16px;background:#eaf7f1}
+#cart h3{margin:0 0 4px;font-size:14px;color:#47645a}
+#cart .line span{flex:1;min-width:0;font-weight:600;overflow-wrap:anywhere}
+#cart .line i{display:block;font-size:12px;font-style:normal;font-weight:400;color:#527064}
+#cart .line b{font-size:16px}
+#cart button{min-height:32px;width:32px;padding:0;background:#fdeceb;color:#b3261e}
+#fields>button{margin-bottom:14px}
+/* Sort and unit filter menu */
+.sorter{position:relative}
+#sortlist,#unitlist{position:absolute;z-index:10;display:flex;flex-direction:column;gap:2px;padding:6px;background:#fff;border:1px solid var(--line);border-radius:16px;box-shadow:0 12px 32px #064e3b33}
+#sortlist{top:calc(100% + 4px);left:0;width:180px}
+#unitlist{bottom:0;width:140px;max-height:250px;overflow-y:auto}
+#unitlist button{flex:none}
+.sorter #sortlist button{background:none;color:var(--ink);text-align:left;font-weight:400;border-radius:10px}
+.sorter #sortlist button.on,.sorter #sortlist button:hover{background:#def3e9;font-weight:600}
