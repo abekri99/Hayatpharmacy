@@ -137,6 +137,52 @@ $('#burger').onclick = () => {
 };
 $('#side').onclick = e => { if (e.target.closest('button')) $('#side').hidden = true; };
 
+// Close the side menu: tap the space beyond it, or hold it and slide it back
+(() => {
+  const side = $('#side'), scrim = $('#scrim');
+  let start = null, dx = 0, dragging = false, dragged = false;
+
+  const reset = () => { side.style.transition = side.style.transform = scrim.style.opacity = ''; };
+  const slide = close => {
+    side.style.transition = 'transform .2s ease';
+    side.style.transform = close ? 'translateX(-110%)' : '';
+    scrim.style.opacity = close ? 0 : '';
+    setTimeout(() => { if (close) side.hidden = true; reset(); }, 200);
+  };
+
+  scrim.addEventListener('click', () => { if (!dragged) slide(true); });
+
+  [side, scrim].forEach(el => {
+    el.addEventListener('pointerdown', e => {
+      dragged = false;
+      if (e.isPrimary && e.button === 0) { start = { x: e.clientX, y: e.clientY }; dx = 0; dragging = false; }
+    });
+    el.addEventListener('pointermove', e => {
+      if (!start || !e.isPrimary) return;
+      dx = Math.min(0, e.clientX - start.x);
+      if (!dragging) {
+        if (dx > -8 || Math.abs(dx) < Math.abs(e.clientY - start.y)) return;
+        dragging = dragged = true;
+        el.setPointerCapture(e.pointerId);
+        side.style.transition = 'none';
+      }
+      side.style.transform = `translateX(${dx}px)`;
+      scrim.style.opacity = Math.max(0, 1 + dx / side.offsetWidth);
+    });
+    const end = e => {
+      if (!start || !e.isPrimary) return;
+      start = null;
+      if (dragging) slide(e.type === 'pointerup' && dx < -side.offsetWidth / 3);
+      dragging = false;
+    };
+    el.addEventListener('pointerup', end);
+    el.addEventListener('pointercancel', end);
+  });
+
+  // A slide that starts on a menu button must not also press it
+  side.addEventListener('click', e => { if (dragged) { e.stopPropagation(); e.preventDefault(); dragged = false; } }, true);
+})();
+
 function account() {
   open('My account', field('Username', 'u', me.username, 'text', 'required pattern="[a-z0-9._\\-]{3,20}"') + field('New password (blank keeps it)', 'p', '', 'password', 'minlength="7"'), async d => {
     if (d.u !== me.username) { check(await sb.rpc('rename_me', { new_name: d.u })); me.username = d.u; }
