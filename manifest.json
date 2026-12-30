@@ -1,0 +1,19 @@
+{
+  "name": "Jemal Inventory",
+  "short_name": "Jemal",
+  "description": "Jemal Pharmacy Inventory Management",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#008f45",
+  "theme_color": "#008f45",
+  "icons": [
+    {
+      "src": "./icon.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}
