@@ -218,3 +218,12 @@ header h1::before{content:"";display:inline-block;width:32px;height:32px;margin-
 #unitlist button{flex:none}
 .sorter #sortlist button{background:none;color:var(--ink);text-align:left;font-weight:400;border-radius:10px}
 .sorter #sortlist button.on,.sorter #sortlist button:hover{background:#def3e9;font-weight:600}
+/* Edit medicine: quantity and expiry side by side, then price and note */
+#fields>label:has([name^=bq],[name^=be]){grid-column:auto}
+#fields:not(:has([name^=bx]))>label:has([name^=bp]){grid-column:auto}
+#fields:has([name^=bx])>label:has([name=unit]){grid-column:1/-1}
+/* Buy form */
+#newbits{display:grid;grid-template-columns:1fr 1fr;column-gap:12px}
+#newbits>label:has([name=newname]){grid-column:1/-1}
+#fields:has(#newbits)>label:has([name=date],[name=exp]){grid-column:1/-1}
+#fields:has([name^=bx])>label:has([name=low]){grid-column:1/-1}
