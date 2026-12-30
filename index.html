@@ -32,6 +32,7 @@ document.querySelectorAll('#seg button').forEach(b=>b.onclick=()=>mode(b.dataset
 document.querySelector('#eye').onclick=e=>{const i=document.querySelector('[name=p]'),show=i.type==='password';i.type=show?'text':'password';e.target.textContent=show?'Hide':'Show'};
 </script>
 <div id="side" hidden></div>
+<div id="scrim"></div>
 <header><button id="burger" aria-label="Menu">☰</button><h1>Jemal inventory</h1><button type="button" onclick="location.reload()">Log out</button><button id="excel" hidden></button><button id="backup" hidden></button><input type="file" id="restore" accept=".json" hidden></header>
 <nav></nav>
 <main>
