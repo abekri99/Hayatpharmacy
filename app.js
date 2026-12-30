@@ -622,9 +622,9 @@ function rows() {
       `<tr class="${!i.exp ? '' : i.exp < now ? 'expired' : i.exp <= soon ? 'soon' : ''}"><td>${i.no}</td><td>${esc(i.name)}<small>${esc(itemNote(i))}</small>${batches(i).length > 1 ? batches(i).map((b, k) => `<small class="batch"><b>${i.no}${String.fromCharCode(97 + k)}</b> Exp ${month(b.exp) || 'no date'}, ${b.qty}${hidePrices() ? ' left' : ` at ${money(b.price)}`}${b.exp && b.exp < now ? ' (expired)' : ''}${noteText(b) ? '<br>' + noteTag(b) : ''}</small>`).join('') : ''}</td><td>${esc(i.unit)}</td>
       ${hidePrices() ? '' : `<td class="num">${i.parts.map((p, k) => k ? mark(p) : p).join(' ')}</td>`}<td class="num ${total(i) <= i.low ? 'low' : ''}">${total(i)}</td>
       <td>${month(i.exp)}</td>${hidePrices() ? '' : `<td>${batches(i).length > 1 ? [...new Set(batches(i).map(b => money(b.price)))].join(' / ') : i.price ? money(i.price) : ''}</td><td>${i.price ? money(value(i)) : ''}</td>`}
-      <td><details class="menu"><summary aria-label="Actions">☰</summary><div class="drop">
+      <td>${hidePrices() ? `<button class="sell staffsell" onclick="trade('sell',${i.id})">💰 Sell</button>` : `<details class="menu"><summary aria-label="Actions">☰</summary><div class="drop">
       <button class="buy" onclick="trade('buy',${i.id})">🛒 Buy</button> <button class="sell" onclick="trade('sell',${i.id})">💰 Sell</button>
-      ${hidePrices() ? '' : `<button class="plain wide" onclick="act('clearMarks',${i.id},'Clear the + and - for this medicine?')">🧹 Clear + and -</button>`} <button class="plain" aria-label="Edit" title="Edit" onclick="editItem(${i.id})">✏️ Edit</button> <button class="plain" aria-label="Delete" title="Delete" onclick="act('deleteItem',${i.id},'Delete this medicine?')">🗑️ Delete</button></div></details></td></tr>`).join('');
+      ${hidePrices() ? '' : `<button class="plain wide" onclick="act('clearMarks',${i.id},'Clear the + and - for this medicine?')">🧹 Clear + and -</button>`} <button class="plain" aria-label="Edit" title="Edit" onclick="editItem(${i.id})">✏️ Edit</button> <button class="plain" aria-label="Delete" title="Delete" onclick="act('deleteItem',${i.id},'Delete this medicine?')">🗑️ Delete</button></div></details>`}</td></tr>`).join('');
   }
   if (tab === 'History') return head(['Date and time', 'Medicine', 'Change']) + db.log.filter(l => match(l) && recent(new Date(l.at).toLocaleDateString('en-CA'))).reverse()
     .map(l => `<tr><td>${new Date(l.at).toLocaleString()}</td><td>${esc(l.name)}${l.by ? ` <span class="tag">${esc(l.by)}</span>` : ''}</td><td>${esc(l.text).replace(/(^|\s)([+-]\d+)/g, (m, gap, n) => gap + mark(+n))}</td></tr>`).join('');
@@ -645,7 +645,9 @@ function tools() {
   return `${chips}${add}<input type="search" placeholder="Search medicine" value="${esc(query)}" oninput="query=this.value;$('#table').innerHTML=rows()">${order}`;
 }
 function render() {
-  $('nav').innerHTML = ['Inventory', 'Buy', 'Sell', 'History', 'Reports'].map(t =>
+  // Staff have no Buy or History tab
+  if (hidePrices() && (tab === 'Buy' || tab === 'History')) tab = 'Inventory';
+  $('nav').innerHTML = (hidePrices() ? ['Inventory', 'Sell', 'Reports'] : ['Inventory', 'Buy', 'Sell', 'History', 'Reports']).map(t =>
     `<button class="${t === tab ? 'on' : ''}" onclick="tab='${t}';query='';render()">${t}</button>`).join('');
   $('#tools').innerHTML = tools(); $('#table').className = tab.toLowerCase(); $('#table').innerHTML = rows();
 }
