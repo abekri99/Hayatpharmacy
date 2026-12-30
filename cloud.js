@@ -52,7 +52,7 @@ send = async data => {
     const d = { ...data }, old = copy(db), logs = db.log.length, count = db.trades.length;
     if (seen !== null) d.total = total(find(d.id)) + (+d.total - seen);
     actions[d.type](d);
-    if (db.trades.length > count) db.trades.at(-1).by = me.username;
+    db.trades.slice(count).forEach(t => t.by = me.username);
     const lines = db.log.slice(logs);
     news = lines.map(l => `${me.username}: ${l.name}: ${l.text}`);
     const edit = ['deleteItem', 'clearMarks', 'editTrade', 'undo'].includes(d.type) || (d.type === 'saveItem' && d.id);
@@ -76,10 +76,11 @@ function reverse(c) {
     [...new Set([...before, ...after].map(x => x.exp))].forEach(exp => {
       const was = before.find(x => x.exp === exp), is = after.find(x => x.exp === exp), diff = (was?.qty || 0) - (is?.qty || 0);
       let c = cur.batches.find(x => x.exp === exp);
-      if (!c) cur.batches.push(c = { exp, qty: 0, price: (was || is).price });
+      if (!c) cur.batches.push(c = { exp, qty: 0, price: (was || is).price, ...notesOf(was || is) });
       need(c.qty + diff >= 0, 'Cannot reverse: that batch was already sold');
       c.qty += diff;
       if (was && is && was.price !== is.price) c.price = was.price;
+      if (was && is) ['n1', 'n2'].forEach(n => { if ((was[n] || '') !== (is[n] || '')) c[n] = was[n] || ''; });
     });
     if (q) cur.parts.push(q); else if (total(cur) === total(a)) cur.parts = b.parts;
     sync(cur);
@@ -130,7 +131,7 @@ $('#burger').onclick = () => {
   const s = $('#side'), admin = me.role === 'admin';
   const item = (icon, label, fn, cls = '') => btn(`<i aria-hidden="true">${icon}</i>${label}`, fn, 'item ' + cls);
   s.innerHTML = `<div class="who"><button type="button" class="x" aria-label="Close menu">✕</button><div class="avatar">${esc(me.username[0].toUpperCase())}</div><b>${esc(me.username)}</b><span>${admin ? 'Admin' : 'Seller'}</span></div><div class="items">` +
-    item('👤', 'My account', 'account()') + item('📊', 'Export to Excel', "$('#excel').click()") + item('💾', 'Back up', "$('#backup').click()") + (admin ? item('📝', 'Changes', 'changes()') + item('👥', 'New sellers and staff', 'staff()') +
+    item('👤', 'My account', 'account()') + item('📊', 'Export to Excel', "$('#excel').click()") + item('📄', 'Export list', 'exportList()') + item('💾', 'Back up', "$('#backup').click()") + (admin ? item('📝', 'Changes', 'changes()') + item('👥', 'New sellers and staff', 'staff()') +
     item('♻️', 'Restore backup', "$('#restore').click()") + item('🧹', 'Clear history', 'clearHistory()', 'danger') : '') + '</div>';
   s.hidden = false;
 };
