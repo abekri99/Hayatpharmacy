@@ -227,3 +227,5 @@ header h1::before{content:"";display:inline-block;width:32px;height:32px;margin-
 #newbits>label:has([name=newname]){grid-column:1/-1}
 #fields:has(#newbits)>label:has([name=date],[name=exp]){grid-column:1/-1}
 #fields:has([name^=bx])>label:has([name=low]){grid-column:1/-1}
+/* Batch notes */
+.bn{color:#8a4b00}
